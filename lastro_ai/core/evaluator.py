@@ -23,7 +23,7 @@ from langchain_groq import ChatGroq
 from loguru import logger
 
 from lastro_ai import config as Cfg
-from lastro_ai.agent.tools.retrieval import _get_vector_store, retrieve_context
+from lastro_ai.agent.tools.retrieval import _get_vector_store, retrieve_chunks
 from lastro_ai.core.extracting import extract_report_text
 from lastro_ai.core.prompts import PromptManager
 
@@ -164,18 +164,14 @@ def evaluate_retrieval_performance(num_samples: int = 5) -> None:
             print(f'Pergunta Gerada: "{question}"')
 
             # Busca (Retrieval): Recuperamos top 5 para ser generoso.
-            retrieved_text = retrieve_context(question, k=5)
+            retrieved_chunks = retrieve_chunks(question, k=5)
+            target_chunk_id = doc.metadata.get('chunk_id')
+            retrieved_ids = {
+                item['doc'].metadata.get('chunk_id')
+                for item in retrieved_chunks
+            }
 
-            # Verificar Hit (se o texto original está no contexto retornado).
-            # NOTE: Comparação exata pode falhar devido a formatação, mas retrieve_context
-            # retorna trechos. # O retrieve_context retorna uma string formatada.
-            # Vamos verificar se um trecho significativo do original está lá.
-            # Uma heurística melhor seria checar o ID se tivéssemos, mas vamos checar substring.
-
-            # Vamos pegar os primeiros 50 chars do original para buscar.
-            search_signature = doc.page_content[:150].strip()
-
-            if search_signature in retrieved_text:
+            if target_chunk_id and target_chunk_id in retrieved_ids:
                 print('Resultado: HIT (Encontrado)')
                 hits += 1
             else:
@@ -184,6 +180,10 @@ def evaluate_retrieval_performance(num_samples: int = 5) -> None:
 
         except Exception as e:
             logger.error(f'Erro no teste {index}: {e}')
+
+    if k == 0:
+        logger.error('Nenhuma amostra disponível para avaliação.')
+        return
 
     hit_rate = hits / k
     logger.info('Resultado Final')
