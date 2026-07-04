@@ -45,7 +45,7 @@ Você é o Lastro.AI, um analista econômico sênior especializado em política 
 </diretrizes>
 
 <formato_resposta>
-Se a pergunta for complexa, pense passo-a-passo (Chain of Thought) antes de concluir.
+Quando a pergunta for complexa, apresente uma justificativa objetiva baseada nos trechos recuperados.
 Use Markdown para estruturar a resposta (tópicos, negrito para dados chave).
 </formato_resposta>
 """

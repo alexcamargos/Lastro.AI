@@ -72,7 +72,7 @@ async def on_message(message: cl.Message) -> None:
     # Recupera o agente da sessão do usuário.
     agent = cl.user_session.get("agent")
     # Executa o agente. Usamos make_async para envolver a chamada síncrona do agente.
-    response = await cl.make_async(agent.run)(message.content, verbose=True)
+    response = await cl.make_async(agent.run)(message.content, verbose=False)
 
     # Verifica se há blocos de pensamento (<think>...</think>) na resposta.
     # Se houver, formata como um bloco colapsável (details) do Markdown.
