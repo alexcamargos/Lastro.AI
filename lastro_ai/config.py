@@ -30,6 +30,7 @@ BASE_DIR: Path = Path(__file__).resolve().parent.parent
 DATA_DIR: Path = BASE_DIR / 'data'
 RAW_DATA_DIR: Path = DATA_DIR / 'raw'
 VECTOR_STORE_DIR: Path = DATA_DIR / 'vector_store'
+ANALYTICS_DIR: Path = DATA_DIR / 'analytics'
 
 # Endereços dos relatórios do BACEN
 BCB_BASE_URL: str = 'https://www.bcb.gov.br'
@@ -76,23 +77,24 @@ VECTOR_STORE_MANIFEST_NAME: str = 'manifest.json'
 # Diretório dos Prompts (Agora centralizado)
 PROMPTS_DIR = BASE_DIR / 'lastro_ai' / 'prompts'
 # Perfil de Prompt Ativo: 'slm' (instruções rígidas) ou 'std' (padrão)
-PROMPT_PROFILE: str = 'slm'
+PROMPT_PROFILE: str = os.getenv('PROMPT_PROFILE', 'slm')
 
 
 # Configuração do Provedor de LLM Ativo:
 # Exemplos: 'ollama', 'groq, 'openai', etc.
-LLM_PROVIDER: str = 'groq'
+LLM_PROVIDER: str = os.getenv('LLM_PROVIDER', 'groq')
 
 
 # Configurações de SLM (Ollama)
-OLLAMA_BASE_URL: str = 'http://localhost:11434'
-OLLAMA_MODEL_NAME: str = 'deepseek-r1:8b'
+OLLAMA_BASE_URL: str = os.getenv('OLLAMA_BASE_URL', 'http://localhost:11434')
+OLLAMA_MODEL_NAME: str = os.getenv('OLLAMA_MODEL_NAME', 'deepseek-r1:8b')
 
 
 # Configurações de Groq
 GROQ_API_KEY: str | None = os.getenv("GROQ_API_KEY")
-GROQ_MODEL_NAME: str = 'qwen/qwen3-32b'
+GROQ_MODEL_NAME: str = os.getenv('GROQ_MODEL_NAME', 'qwen/qwen3-32b')
 
 
 # Caminho para a aplicação Web (Chainlit)
 WEB_APP_PATH: Path = BASE_DIR / 'lastro_ai' / 'web' / 'app.py'
+STREAMLIT_APP_PATH: Path = BASE_DIR / 'lastro_ai' / 'web' / 'streamlit_app.py'

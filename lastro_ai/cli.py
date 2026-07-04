@@ -15,6 +15,7 @@
 #  License: MIT
 # ------------------------------------------------------------------------------
 
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +71,7 @@ class LastroCLI:
         python main.py evaluate [num_files]
         python main.py test_retrieval [num_samples]
         python main.py web [--watch]
+        python main.py streamlit
     """
 
     def __init__(self) -> None:
@@ -81,6 +83,17 @@ class LastroCLI:
         """
 
         self.vector_store = None
+
+    @staticmethod
+    def _find_available_port(start_port: int = 8501) -> int:
+        """Encontra uma porta local livre para servidores de desenvolvimento."""
+
+        port = start_port
+        while True:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                if sock.connect_ex(('127.0.0.1', port)) != 0:
+                    return port
+            port += 1
 
     def _get_vector_store(self) -> VectorStore:
         """Recupera ou inicializa a instância do armazenamento vetorial.
@@ -280,14 +293,17 @@ class LastroCLI:
         logger.warning('Iniciando reconstrução do banco de dados vetorial...')
 
         # Remoção dos arquivos físicos do índice existente.
-        index_path = Cfg.VECTOR_STORE_DIR / Cfg.VECTOR_STORE_INDEX_NAME
-        docs_path = Cfg.VECTOR_STORE_DIR / Cfg.VECTOR_STORE_DOCS_NAME
+        vector_store_files = [
+            Cfg.VECTOR_STORE_INDEX_NAME,
+            Cfg.VECTOR_STORE_DOCS_NAME,
+            Cfg.VECTOR_STORE_DOCS_JSONL_NAME,
+            Cfg.VECTOR_STORE_MANIFEST_NAME,
+        ]
 
-        if index_path.exists():
-            index_path.unlink()
-
-        if docs_path.exists():
-            docs_path.unlink()
+        for filename in vector_store_files:
+            path = Cfg.VECTOR_STORE_DIR / filename
+            if path.exists():
+                path.unlink()
 
         # Reinicializa o VectorStore vazio.
         self.vector_store = None
@@ -436,3 +452,27 @@ class LastroCLI:
             logger.info('Servidor web interrompido pelo usuário.')
         except subprocess.CalledProcessError as error:
             logger.error(f'O servidor web foi encerrado com erro (código {error.returncode}).')
+
+    def streamlit(self, port: int = 8501) -> None:
+        """Inicia o dashboard Streamlit de análise das atas do Copom."""
+
+        port = self._find_available_port(port)
+        logger.info(f'Iniciando dashboard Streamlit a partir de: {Cfg.STREAMLIT_APP_PATH}')
+        logger.info(f'Dashboard disponível em: http://localhost:{port}')
+
+        cmd = [
+            sys.executable,
+            '-m',
+            'streamlit',
+            'run',
+            str(Cfg.STREAMLIT_APP_PATH),
+            '--server.headless=true',
+            f'--server.port={port}',
+        ]
+
+        try:
+            subprocess.run(cmd, check=True)
+        except KeyboardInterrupt:
+            logger.info('Dashboard Streamlit interrompido pelo usuário.')
+        except subprocess.CalledProcessError as error:
+            logger.error(f'O dashboard Streamlit foi encerrado com erro (código {error.returncode}).')
