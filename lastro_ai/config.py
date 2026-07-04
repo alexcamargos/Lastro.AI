@@ -69,6 +69,8 @@ DOWNLOAD_CHUNK_SIZE: int = 8192
 # Vector Store filenames
 VECTOR_STORE_INDEX_NAME: str = 'index.faiss'
 VECTOR_STORE_DOCS_NAME: str = 'documents.pkl'
+VECTOR_STORE_DOCS_JSONL_NAME: str = 'documents.jsonl'
+VECTOR_STORE_MANIFEST_NAME: str = 'manifest.json'
 
 
 # Diretório dos Prompts (Agora centralizado)
