@@ -10,12 +10,12 @@
 
 ## Sobre o Projeto
 
-O **Lastro.AI** é um agente de Inteligência Artificial especializado projetado para decodificar e democratizar o acesso aos complexos _Relatórios de Política Monetária (RPM) e Relatórios de Inflação (RI)_ do Banco Central do Brasil.
+O **Lastro.AI** é um agente de Inteligência Artificial especializado projetado para decodificar e democratizar o acesso aos complexos _Relatórios de Política Monetária (RPM), Relatórios de Inflação (RI) e Atas do Copom_ do Banco Central do Brasil.
 
 Em um cenário onde a informação econômica é crucial mas frequentemente inacessível devido à linguagem técnica e formato PDF, este projeto atua como uma ponte. Por meio de **Processamento de Linguagem Natural (NLP)** e **Retrieval-Augmented Generation (RAG)**, o sistema ingere documentos oficiais, cria uma base de conhecimento vetorial e permite que pesquisadores, economistas e estudantes façam perguntas em linguagem natural, obtendo respostas fundamentadas exclusivamente nos dados oficiais.
 
 ### Principais Funcionalidades
-- **Ingestão Automatizada**: Download e processamento automático de relatórios históricos do BACEN.
+- **Ingestão Automatizada**: Download e processamento automático de relatórios históricos e atas do Copom do BACEN.
 - **Busca Semântica Avançada**: Utiliza embeddings e re-ranking para encontrar trechos relevantes não apenas por palavras-chave, mas pelo significado da pergunta.
 - **Rastrabilidade**: Toda resposta gerada cita a fonte exata (documento e página), eliminando alucinações.
 - **Interface Conversacional**: Chatbot interativo disponível via web (Chainlit) ou terminal.
@@ -48,9 +48,14 @@ uv sync
 ```
 
 ### 4. Construir a Base de Conhecimento
-Antes de perguntar, o sistema precisa "ler" os relatórios. O comando abaixo baixa e processa documentos do último ano:
+Antes de perguntar, o sistema precisa "ler" os documentos. O comando abaixo baixa e processa relatórios do último ano:
 ```bash
 uv run main.py process_batch 1
+```
+
+Para baixar e processar as atas do Copom desde 2020:
+```bash
+uv run main.py process_copom_minutes 2020
 ```
 
 ### 5. Executar a Aplicação

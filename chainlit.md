@@ -29,6 +29,7 @@ Tente perguntas complexas que exigiriam leitura de vários documentos:
 A base de conhecimento é composta exclusivamente por documentos públicos do **Banco Central do Brasil**:
 - **Relatório de Inflação (RI)**
 - **Relatório de Política Monetária (RPM)**
+- **Atas do Copom**
 
 
 Acesse os originais: [bcb.gov.br/publicacoes/rpm](https://www.bcb.gov.br/publicacoes/rpm)
