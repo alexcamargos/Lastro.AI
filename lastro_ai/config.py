@@ -32,12 +32,20 @@ RAW_DATA_DIR: Path = DATA_DIR / 'raw'
 VECTOR_STORE_DIR: Path = DATA_DIR / 'vector_store'
 
 # Endereços dos relatórios do BACEN
+BCB_BASE_URL: str = 'https://www.bcb.gov.br'
 BASE_REPORT_URL: str = 'https://www.bcb.gov.br/content/ri/relatorioinflacao/'
 # Relatório de Inflação (RI) - formato até 2024.
 RI_TEMPLATE: str = '{year}{month}/ri{year}{month}p.pdf'
 # Relatório de Política Monetária (RPM) - novo formato após 2024.
 RPM_TEMPLATE: str = '{year}{month}/rpm{year}{month}p.pdf'
 REPORT_QUARTERS: list[str] = ['03', '06', '09', '12']
+
+# Atas do Copom - API pública do Banco Central
+COPOM_MINUTES_LIST_URL: str = (
+    'https://www.bcb.gov.br/api/servico/sitebcb/atascopom/ultimas'
+)
+COPOM_MINUTES_DEFAULT_START_YEAR: int = 2020
+COPOM_MINUTES_FETCH_LIMIT: int = 1000
 
 
 # Configurações de IA: Modelo de Embeddings com suporte a Português.

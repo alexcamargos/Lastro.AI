@@ -16,11 +16,36 @@
 # ------------------------------------------------------------------------------
 
 import logging
+import re
 from pathlib import Path
 
 import pdfplumber
 from langchain_core.documents import Document
 from loguru import logger
+
+
+def _document_metadata(pdf_path: Path, page_number: int) -> dict:
+    """Infere metadados do documento a partir do nome do PDF."""
+
+    metadata = {'source': str(pdf_path), 'page': page_number}
+    filename = pdf_path.name
+    lower_filename = filename.lower()
+
+    if lower_filename.startswith('copom'):
+        metadata['document_type'] = 'ata_copom'
+        match = re.search(r'copom(?P<meeting>\d+)-not(?P<date>\d{8})(?P=meeting)\.pdf', lower_filename)
+        if match:
+            date_value = match.group('date')
+            metadata['meeting_number'] = int(match.group('meeting'))
+            metadata['reference_date'] = f'{date_value[:4]}-{date_value[4:6]}-{date_value[6:8]}'
+    elif lower_filename.startswith('ri'):
+        metadata['document_type'] = 'relatorio_inflacao'
+    elif lower_filename.startswith('rpm'):
+        metadata['document_type'] = 'relatorio_politica_monetaria'
+    else:
+        metadata['document_type'] = 'documento_bacen'
+
+    return metadata
 
 
 def _is_valid_line(line: str) -> bool:
@@ -134,7 +159,7 @@ def extract_report_text(pdf_path: Path) -> list[Document]:
             if tables_content:
                 text += '\n\n' + '\n\n'.join(tables_content)
 
-            metadata = {'source': str(pdf_path), 'page': page.page_number}
+            metadata = _document_metadata(pdf_path, page.page_number)
             documents.append(Document(page_content=text, metadata=metadata))
 
     logger.info(f'Extração concluída: {len(documents)} páginas extraídas de {pdf_path.name}.')

@@ -27,6 +27,7 @@ from lastro_ai.agent.core import LastroAgent
 from lastro_ai.core.embedding import VectorStore
 from lastro_ai.core.evaluator import evaluate_extraction_quality, evaluate_retrieval_performance
 from lastro_ai.core.extracting import extract_report_text as extractor
+from lastro_ai.core.ingestion import download_copom_minutes_batch as copom_minutes_batch_downloader
 from lastro_ai.core.ingestion import download_report as downloader
 from lastro_ai.core.ingestion import download_reports_batch as batch_downloader
 
@@ -35,7 +36,7 @@ class LastroCLI:
     """
     Interface de Linha de Comando (CLI) para o Lastro.AI.
 
-    Esta ferramenta permite gerenciar o ciclo de vida de conhecimento dos relatórios
+    Esta ferramenta permite gerenciar o ciclo de vida de conhecimento dos documentos
     do BACEN, incluindo download, extração de texto, vetorização e busca semântica.
 
     Attributes:
@@ -50,6 +51,7 @@ class LastroCLI:
         vectorize(documents: list): Gera embeddings para uma lista de documentos e atualiza o índice FAISS.
         process_report(pdf_url: str, chunk_size: int = Cfg.CHUNK_SIZE): Executa o fluxo completo de ingestão para um relatório (Download -> Vetorização).
         process_batch(years: int = 1): Baixa e processa automaticamente relatórios dos últimos N anos.
+        process_copom_minutes(start_year: int = 2020): Baixa e processa atas do Copom desde o ano inicial.
         rebuild_database(): Apaga o índice atual e reconstrói tudo a partir dos PDFs na pasta 'raw'.
         search(question: str, k: int = 5): Realiza uma busca semântica no banco de conhecimento.
         ask(question: str): Envia uma pergunta ao Agente Lastro.AI e exibe a resposta fundamentada.
@@ -60,6 +62,7 @@ class LastroCLI:
         python main.py vectorize <documents>
         python main.py process_report <pdf_url> [chunk_size]
         python main.py process_batch [years]
+        python main.py process_copom_minutes [start_year] [end_year]
         python main.py rebuild_database
         python main.py inspect [limit]
         python main.py search <question> [k]
@@ -244,6 +247,27 @@ class LastroCLI:
 
         for report in reports:
             self._process_pdf(report, Cfg.CHUNK_SIZE)
+
+    def process_copom_minutes(self,
+                              start_year: int = Cfg.COPOM_MINUTES_DEFAULT_START_YEAR,
+                              end_year: int | None = None) -> None:
+        """Executa download e processamento em lote das atas do Copom.
+
+        Consulta a API pública do Banco Central, baixa os PDFs das atas do período
+        solicitado e adiciona os chunks extraídos ao banco vetorial.
+
+        Args:
+            start_year (int): Ano inicial inclusivo. Padrão: 2020.
+            end_year (int | None): Ano final inclusivo. Se None, usa o ano atual.
+        """
+
+        logger.info(f'Iniciando processamento das atas do Copom desde {start_year}...')
+        minutes = copom_minutes_batch_downloader(start_year=start_year,
+                                                 end_year=end_year,
+                                                 save_dir=Cfg.RAW_DATA_DIR)
+
+        for minute in minutes:
+            self._process_pdf(minute, Cfg.CHUNK_SIZE)
 
     def rebuild_database(self) -> None:
         """Reconstrói integralmente o banco de dados vetorial.
