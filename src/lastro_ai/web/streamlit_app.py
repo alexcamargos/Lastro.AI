@@ -1,5 +1,4 @@
 #!/usr/bin/env python
-# encoding: utf-8
 
 """Dashboard Streamlit para análise das atas do Copom."""
 
@@ -237,13 +236,14 @@ def _keyword_cloud_html(vocab_df: pd.DataFrame, limit: int = 40) -> str:
         "neutro": {"background": COLORS["neutral"], "color": COLORS["text"]},
     }
     chips = []
-    for row in vocab_df.head(limit).itertuples(index=False):
-        style = colors.get(row.classe, colors["neutro"])
+    for item in vocab_df.head(limit).to_dict(orient="records"):
+        classe = str(item["classe"])
+        style = colors.get(classe, colors["neutro"])
         chips.append(
             '<span class="keyword-chip" '
-            f'title="{escape(str(row.classe))}" '
+            f'title="{escape(classe)}" '
             f'style="background:{style["background"]};color:{style["color"]};">'
-            f"{escape(str(row.termo))} ({int(row.ocorrencias)})"
+            f"{escape(str(item['termo']))} ({int(item['ocorrencias'])})"
             "</span>"
         )
 
@@ -342,6 +342,8 @@ if df.empty:
 df = df.sort_values("meeting_number")
 df["reference_date_dt"] = pd.to_datetime(df["reference_date"], errors="coerce")
 latest = _latest(df)
+if latest is None:
+    st.stop()
 
 st.markdown(
     _metric_cards_html(

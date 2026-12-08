@@ -20,16 +20,15 @@ async def on_chat_start() -> None:
     default = (
         Cfg.LLM_PROVIDER if Cfg.LLM_PROVIDER in providers else providers[0]
     )
-    settings = await cl.ChatSettings(
-        [
-            cl.input_widget.Select(
-                id="provider",
-                label="Provedor de IA",
-                values=providers,
-                initial_index=providers.index(default),
-            )
-        ]
-    ).send()
+    inputs: list[cl.input_widget.InputWidget] = [
+        cl.input_widget.Select(
+            id="provider",
+            label="Provedor de IA",
+            values=providers,
+            initial_index=providers.index(default),
+        )
+    ]
+    settings = await cl.ChatSettings(inputs).send()
     await setup_agent(settings)
     await cl.Message(
         content="Pergunte sobre um RPM, RI ou uma ata do Copom."
