@@ -140,7 +140,7 @@ def build_copom_analyses(
     Returns:
         Dashboard metrics ordered by meeting number.
     """
-    grouped = defaultdict(dict)
+    grouped: defaultdict[int, dict[int, Document]] = defaultdict(dict)
     for page in pages:
         meta = page.metadata
         if meta.get("document_type") == "ata_copom" and meta.get(
@@ -214,8 +214,8 @@ def vocabulary_summary(analyses: list[dict]) -> list[dict]:
     Returns:
         Term counts and their lexical classifications.
     """
-    totals = Counter()
-    meetings = Counter()
+    totals: Counter[str] = Counter()
+    meetings: Counter[str] = Counter()
     for row in analyses:
         vocab = row["vocabulary"]
         totals.update(vocab)
