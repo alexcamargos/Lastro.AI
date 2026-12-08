@@ -23,7 +23,7 @@ def _imports(path: Path, module: str) -> set[str]:
     package = (
         module if path.name == "__init__.py" else module.rpartition(".")[0]
     )
-    result = set()
+    result: set[str] = set()
     for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
             result.update(alias.name for alias in node.names)
