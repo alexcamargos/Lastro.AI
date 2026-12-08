@@ -4,6 +4,8 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from functools import partial
+from typing import Any
 
 from lastro_ai import config as Cfg
 from lastro_ai.api.qa import Evidence, Passage, Retrieval, Scope, Snapshot
@@ -145,6 +147,45 @@ def resolve_scope(question: str, previous: Scope = Scope()) -> Scope:
     )
 
 
+def _matches_meeting(meta: dict[str, Any], number: int) -> bool:
+    """Check whether catalog metadata matches a Copom meeting number.
+
+    Args:
+        meta: Edition metadata dictionary.
+        number: Requested meeting number.
+
+    Returns:
+        Whether the edition belongs to the meeting.
+    """
+    return meta.get("meeting_number") == number
+
+
+def _matches_period(meta: dict[str, Any], period: str) -> bool:
+    """Check whether catalog metadata starts with a period prefix.
+
+    Args:
+        meta: Edition metadata dictionary.
+        period: Year or year-month prefix.
+
+    Returns:
+        Whether the edition reference date matches the period.
+    """
+    return str(meta.get("reference_date") or "").startswith(period)
+
+
+def _matches_kind(meta: dict[str, Any], kind: str) -> bool:
+    """Check whether catalog metadata matches a document type.
+
+    Args:
+        meta: Edition metadata dictionary.
+        kind: Canonical document kind identifier.
+
+    Returns:
+        Whether the edition has the requested type.
+    """
+    return meta.get("document_type") == kind
+
+
 def _edition_groups(
     documents: Sequence[Passage],
     scope: Scope,
@@ -160,7 +201,7 @@ def _edition_groups(
     """
     if scope.parts:
         groups = []
-        gaps = []
+        gaps: list[str] = []
         covered_dates = []
         for part in scope.parts:
             selected, missing, covered = _edition_groups(documents, part)
@@ -191,30 +232,24 @@ def _edition_groups(
     if not (scope.kinds or scope.periods or scope.meetings or scope.latest):
         return [None], (), covered
 
-    filters = [
-        (str(number), lambda m, n=number: m.get("meeting_number") == n)
+    filters: list[tuple[str, Callable[[dict[str, Any]], bool]]] = [
+        (str(number), partial(_matches_meeting, number=number))
         for number in scope.meetings
     ]
     if not filters and scope.periods:
         filters = [
-            (
-                period,
-                lambda m, p=period: (m.get("reference_date") or "").startswith(
-                    p
-                ),
-            )
+            (period, partial(_matches_period, period=period))
             for period in scope.periods
         ]
     if not filters and len(scope.kinds) > 1:
         filters = [
-            (kind, lambda m, t=kind: m.get("document_type") == t)
-            for kind in scope.kinds
+            (kind, partial(_matches_kind, kind=kind)) for kind in scope.kinds
         ]
     if not filters:
         filters = [("edição solicitada", lambda meta: True)]
 
     groups = []
-    missing = []
+    missing_labels: list[str] = []
     for label, accept in filters:
         matching = {key for key, meta in catalog.items() if accept(meta)}
         if scope.periods and scope.meetings:
@@ -238,12 +273,12 @@ def _edition_groups(
             if len(ordered) >= scope.latest:
                 groups.extend({key} for key in ordered[: scope.latest])
             else:
-                missing.append(label)
+                missing_labels.append(label)
         elif matching:
             groups.append(matching)
         else:
-            missing.append(label)
-    return groups, tuple(missing), covered
+            missing_labels.append(label)
+    return groups, tuple(missing_labels), covered
 
 
 class Retriever:
@@ -287,7 +322,7 @@ class Retriever:
         groups, missing, covered = _edition_groups(snapshot.documents, scope)
         if missing or not groups:
             return Retrieval(scope, missing=missing, covered_through=covered)
-        evidence = []
+        evidence: list[Evidence] = []
         seen = set()
         for group in groups:
             candidates = list(
