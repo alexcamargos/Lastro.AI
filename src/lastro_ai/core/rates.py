@@ -1,0 +1,133 @@
+"""Acquire and publish the official Copom target-rate history."""
+
+import hashlib
+import json
+import os
+from datetime import date, datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import requests
+from filelock import FileLock
+
+from lastro_ai import config as Cfg
+
+
+def history_path(root: Path) -> Path | None:
+    """Resolve the current immutable Selic history.
+
+    Args:
+        root: Processed history root.
+
+    Returns:
+        Versioned history file, if a refresh was published.
+
+    Raises:
+        ValueError: The version pointer is invalid.
+    """
+    try:
+        checksum = (root / "CURRENT").read_text("ascii").strip()
+    except FileNotFoundError:
+        return None
+    if len(checksum) != 64 or any(
+        c not in "0123456789abcdef" for c in checksum
+    ):
+        raise ValueError("Identificador inválido do histórico Selic.")
+    return root / f"{checksum}.json"
+
+
+def _publish_file(path: Path, data: bytes) -> None:
+    """Replace one file atomically on the same filesystem.
+
+    Args:
+        path: Destination.
+        data: Complete file contents.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / path.name
+        pending.write_bytes(data)
+        os.replace(pending, path)
+
+
+def read_history(path: Path) -> list[dict]:
+    """Verify and decode a published Selic target history.
+
+    Args:
+        path: Content-addressed processed history file.
+
+    Returns:
+        Official rates and meeting dates.
+
+    Raises:
+        ValueError: The bytes do not match the published version.
+    """
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != path.stem:
+        raise ValueError("Falha de integridade no histórico oficial da Selic.")
+    return json.loads(data)
+
+
+def refresh_history(raw: Path, interim: Path, processed: Path) -> int:
+    """Persist the official payload and publish its normalized history.
+
+    Args:
+        raw: Immutable archive root.
+        interim: Normalized staging root.
+        processed: Processed rate history root.
+
+    Returns:
+        Number of meetings with an official Selic target.
+
+    Raises:
+        ValueError: The source response contains no valid history.
+    """
+    with requests.get(
+        Cfg.COPOM_RATE_HISTORY_URL,
+        timeout=Cfg.DOWNLOAD_TIMEOUT,
+    ) as response:
+        response.raise_for_status()
+        contents = response.content
+    payload = json.loads(contents)
+    records = payload.get("conteudo") if isinstance(payload, dict) else None
+    if not isinstance(records, list):
+        raise ValueError("Formato inesperado no histórico oficial da Selic.")
+    history = {}
+    for item in records:
+        number = item.get("NumeroReuniaoCopom")
+        reference = item.get("DataReuniaoCopom")
+        rate = item.get("MetaSelic")
+        if not number or not reference or rate is None:
+            continue
+        number = int(number)
+        row = {
+            "meeting_number": number,
+            "reference_date": str(date.fromisoformat(reference[:10])),
+            "selic": float(rate),
+        }
+        if number not in history or (
+            row["reference_date"] > history[number]["reference_date"]
+        ):
+            history[number] = row
+    if not history:
+        raise ValueError("Histórico oficial da Selic vazio.")
+    digest = hashlib.sha256(contents).hexdigest()
+    raw_file = raw / "bcb" / "selic" / digest / "response.json"
+    receipt = raw_file.with_name("source.json")
+    raw_file.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(raw_file.parent / ".archive.lock"):
+        if not raw_file.exists():
+            _publish_file(raw_file, contents)
+        if not receipt.exists():
+            metadata = {
+                "url": Cfg.COPOM_RATE_HISTORY_URL,
+                "sha256": digest,
+                "collected_at": datetime.now(timezone.utc).isoformat(),
+            }
+            _publish_file(receipt, json.dumps(metadata).encode("utf-8"))
+    normalized = json.dumps([history[key] for key in sorted(history)]).encode()
+    version = hashlib.sha256(normalized).hexdigest()
+    _publish_file(interim / "bcb" / "selic" / f"{version}.json", normalized)
+    _publish_file(processed / f"{version}.json", normalized)
+    _publish_file(processed / "CURRENT", (version + "\n").encode("ascii"))
+    return len(history)
