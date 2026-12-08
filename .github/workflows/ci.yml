@@ -17,7 +17,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check src tests main.py
       - run: uv run ruff format --check src tests main.py
-      - run: uv run pytest
+      - run: uv run mypy src tests
+      - run: uv run pytest --cov
       - run: uv build --wheel
       - name: Conferir recursos do wheel
         run: |
