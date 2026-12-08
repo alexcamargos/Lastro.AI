@@ -1,157 +1,79 @@
-# Lastro.AI
+# Lastro.ai
 
-> _**Lastro.AI**: Onde a complexidade da política monetária encontra a clareza da IA, transformando relatórios estáticos em conhecimento dinâmico e preciso._
+Assistente conversacional independente para consultar os Relatórios de
+Política Monetária (RPM), os Relatórios de Inflação (RI) e as atas do Copom do
+Banco Central do Brasil. As respostas apresentam links para as páginas
+recuperadas. A aplicação sinaliza quando o recorte pedido está fora do acervo.
 
-[![LinkedIn](https://img.shields.io/badge/%40alexcamargos-230A66C2?style=social&logo=LinkedIn&label=LinkedIn&color=white)](https://www.linkedin.com/in/alexcamargos)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Python Version](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+## Instalação e uso
 
----
+Use Python 3.11 ou posterior e [uv](https://docs.astral.sh/uv/).
 
-## Sobre o Projeto
-
-O **Lastro.AI** é um agente de Inteligência Artificial especializado projetado para decodificar e democratizar o acesso aos complexos _Relatórios de Política Monetária (RPM), Relatórios de Inflação (RI) e Atas do Copom_ do Banco Central do Brasil.
-
-Em um cenário onde a informação econômica é crucial mas frequentemente inacessível devido à linguagem técnica e formato PDF, este projeto atua como uma ponte. Por meio de **Processamento de Linguagem Natural (NLP)** e **Retrieval-Augmented Generation (RAG)**, o sistema ingere documentos oficiais, cria uma base de conhecimento vetorial e permite que pesquisadores, economistas e estudantes façam perguntas em linguagem natural, obtendo respostas fundamentadas exclusivamente nos dados oficiais.
-
-### Principais Funcionalidades
-- **Ingestão Automatizada**: Download e processamento automático de relatórios históricos e atas do Copom do BACEN.
-- **Busca Semântica Avançada**: Utiliza embeddings e re-ranking para encontrar trechos relevantes não apenas por palavras-chave, mas pelo significado da pergunta.
-- **Rastrabilidade**: Toda resposta gerada cita a fonte exata (documento e página), eliminando alucinações.
-- **Interface Conversacional**: Chatbot interativo disponível via web (Chainlit) ou terminal.
-
-## Instalação e Uso
-
-Este projeto utiliza o gerenciador de pacotes `uv` para garantir reprodutibilidade e velocidade.
-
-### Pré-requisitos
-- Python 3.11+
-- [uv](https://github.com/astral-sh/uv) instalado.
-- Chave de API da Groq (para o LLM).
-
-### 1. Clonar o Repositório
-```bash
-git clone https://github.com/alexcamargos/lastro.ai.git
-cd lastro.ai
+```sh
+uv sync --locked
 ```
 
-### 2. Configurar o Ambiente
-Crie um arquivo `.env` na raiz do projeto com suas credenciais:
-```env
-# .env
-GROQ_API_KEY="sua_chave_api_aqui"
+Se ainda não tiver um `.env`, copie o [`.env.example`](.env.example) para
+`.env` na raiz do projeto. Para usar a Groq, preencha `GROQ_API_KEY`.
+O modelo padrão é `openai/gpt-oss-20b`. Para usar o Qwen, defina
+`GROQ_MODEL_NAME=qwen/qwen3.8-27b`.
+[Modelos disponíveis na Groq](https://console.groq.com/docs/models)
+
+Para usar Ollama, configure `LLM_PROVIDER=ollama`, inicie o serviço local e
+instale o modelo indicado por `OLLAMA_MODEL_NAME`. As variáveis
+`LASTRO_EMBEDDING_MODEL` e `LASTRO_RERANKER_MODEL` também aceitam o caminho
+local dos pesos para ambientes sem acesso ao Hugging Face.
+
+```sh
+uv run lastro process_batch 1
+uv run lastro process_copom_minutes 2020
+uv run lastro web
 ```
 
-### 3. Instalar Dependências
-```bash
-uv sync
+A interface Chainlit abre em `http://127.0.0.1:8000`. Para consultar no terminal
+ou abrir o painel de atas, use os comandos abaixo.
+
+```sh
+uv run lastro ask "Quais riscos o Copom apontou na ata mais recente?"
+uv run lastro search "Compare as decisões das reuniões 268 e 269 do Copom."
+uv run lastro streamlit
 ```
 
-### 4. Construir a Base de Conhecimento
-Antes de perguntar, o sistema precisa "ler" os documentos. O comando abaixo baixa e processa relatórios do último ano:
-```bash
-uv run main.py process_batch 1
+`uv run main.py <comando>` também funciona no checkout. As interfaces ficam
+disponíveis apenas na máquina local com os comandos acima.
+
+## Acervo e atualização
+
+`process_report` recebe a URL canônica de um PDF oficial do BCB.
+`process_batch` considera os trimestres no período solicitado.
+`process_copom_minutes` usa o catálogo oficial de atas e atualiza o histórico da
+meta Selic. Para atualizar apenas a série de decisões, use
+`uv run lastro refresh_selic`. O painel apresenta a decisão oficial, a taxa
+identificada no texto da ata e um escore lexical de linguagem.
+
+A ingestão arquiva PDFs por edição e SHA-256 em `data/raw`, extrai páginas para
+`data/interim` e publica o corpus consultável em `data/processed`.
+`LASTRO_DATA_DIR` permite selecionar outro diretório. Cada geração do índice
+vincula vetores, trechos e páginas por manifesto. Uma reconstrução publica a
+nova geração somente depois de processar as edições selecionadas.
+
+Se você usava a estrutura anterior, execute `uv run lastro rebuild_database`.
+O comando usa PDFs já arquivados com recibo e recupera novamente do BCB
+as edições identificadas pelos nomes legados em `data/raw`. Se você só possui
+o índice antigo, reconstrua o acervo com os comandos de ingestão acima.
+
+## Verificação
+
+```sh
+uv run pytest
+uv run ruff check src tests main.py
+uv run ruff format --check src tests main.py
+uv build --wheel
 ```
 
-Para baixar e processar as atas do Copom desde 2020:
-```bash
-uv run main.py process_copom_minutes 2020
-```
+`uv run lastro evaluate` verifica a cobertura da extração.
+`uv run lastro test_retrieval` verifica o recorte de consultas de referência
+sobre as reuniões 268 e 269, o RPM de março de 2025 e o RI de dezembro de 2024.
+Essas edições precisam estar publicadas no acervo selecionado.
 
-### 5. Executar a Aplicação
-Inicie a interface web:
-```bash
-uv run main.py web
-```
-Ou faça perguntas diretas via terminal:
-```bash
-uv run main.py ask "Qual a projeção de inflação para 2025?"
-```
-
-**Exemplo de Resposta Real:**
-> "No Relatório de Inflação 2024/12 (Trecho 4), as projeções foram revisadas indicando uma inflação de **4,5%** para 2025... A projeção mais recente reflete uma atualização condicional às trajetórias da taxa Selic e do câmbio."
-*(O sistema cruza fontes diferentes, identifica a data mais recente e justifica a resposta)*
-
-## Demonstração e Exemplos
-
-### 1. Terminai (CLI)
-A interface de linha de comando é ideal para integrações e perguntas rápidas.
-
-```bash
-# Pergunta
-uv run main.py ask "Por que o COPOM decidiu manter a taxa Selic?"
-
-# Resposta do Agente (Output Real)
-"""
-O COPOM decidiu manter a taxa Selic em 15,00% a.a. por três razões principais, conforme destacado nos relatórios:
-
-1. **Convergência da inflação à meta**: A manutenção da Selic busca assegurar a convergência da inflação para o redor da meta de 3,00% ao longo do horizonte relevante. O Comitê avalia que uma política monetária contracionista por período prolongado é necessária para consolidar o processo de desinflação e reancorar as expectativas de inflação (Trechos 1, 2 e 4).
-
-2. **Cenário de incertezas e desancoragem de expectativas**: O cenário atual é marcado por expectativas desancoradas, projeções de inflação elevadas, resiliência da atividade econômica e pressões no mercado de trabalho. Esses fatores exigem cautela na condução da política monetária, com manutenção de juros em patamar significativamente contracionista para mitigar riscos (Trechos 1, 2 e 4).
-
-3. **Avaliação dos impactos acumulados**: O Comitê interrompeu temporariamente o ciclo de alta de juros para examinar os efeitos acumulados do ajuste anterior. A manutenção da Selic permite observar se o nível atual é suficiente para garantir a convergência da inflação à meta, mantendo flexibilidade para ajustes futuros (Trechos 1 e 4).
-
-Além disso, o COPOM enfatiza que seguirá vigilante, podendo retomar ajustes na taxa se julgar necessário, mantendo o foco na estabilidade de preços e no equilíbrio entre desinflação e suavização das flutuações da atividade econômica (Trechos 1, 2 e 4).
-"""
-```
-
-### 2. Interface Web (Chainlit)
-Para uma experiência visual completa, a interface web oferece histórico de chat, visualização de fontes e *thought process* (cadeia de pensamento).
-
-![Demonstração da Interface Web](assets/demo_web.gif)
-*Acima: O sistema analisando um relatório de 80 páginas em segundos para responder sobre o 'Hiato do Produto'.*
-
-## Stack Tecnológico
-
-O projeto foi construído sobre um stack moderno de Python, priorizando performance e tipagem estática.
-
-*   **Linguagem**: Python 3.12 (com Type Hints rigorosos).
-*   **Orquestração de LLM**: [LangChain](https://www.langchain.com/) para construção das cadeias de RAG.
-*   **Interface Web**: [Chainlit](https://chainlit.io/) para uma experiência de chat rápida e reativa.
-*   **Banco Vetorial**: [FAISS](https://github.com/facebookresearch/faiss) (Facebook AI Similarity Search) para busca de alta performance.
-*   **CLI**: [Fire](https://github.com/google/python-fire) para criação automática de interfaces de linha de comando.
-*   **Gerenciamento de Dependências**: [uv](https://github.com/astral-sh/uv) (substituto moderno ao Pip/Poetry).
-
-## Decisões Arquiteturais e Técnicas
-
-Como um projeto focado em **Data Science e Engenharia de IA**, cada componente foi escolhido para resolver um problema específico de escalabilidade ou precisão.
-
-### 1. Retrieval-Augmented Generation (RAG)
-Optou-se por uma arquitetura RAG em vez de fine-tuning.
-*   **Por quê?** Relatórios do BACEN mudam trimestralmente. RAG permite atualizar o conhecimento do modelo instantaneamente apenas adicionando novos documentos ao índice, sem o custo e tempo de re-treinar o modelo. Além disso, RAG mitiga alucinações ao forçar o modelo a usar o contexto recuperado.
-
-### 2. Modelo de LLM: Llama 3 / Mixtral (via Groq)
-O sistema utiliza a API da Groq para inferência.
-*   **Por quê?** A Groq oferece a menor latência de inferência do mercado (LPU), essencial para uma experiência de chat fluida. Os modelos Open Source (Llama 3 70B ou Mixtral 8x7B) demonstraram capacidade de raciocínio comparável ao GPT-4 para tarefas de sumarização e extração em português, com custo zero ou muito reduzido.
-
-### 3. Embeddings e Re-Ranking (Dois Estágios)
-A recuperação de informação é feita em duas etapas para maximizar a precisão (Hit Rate).
-*   **Estágio 1 (Recall)**: `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`. Um modelo bi-encoder rápido que busca os 20 documentos topologicamente mais próximos.
-*   **Estágio 2 (Precision)**: `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`. Um modelo Cross-Encoder que re-avalia e pontua os documentos recuperados.
-*   **Por quê?** Busca vetorial simples falha em nuances linguísticas. O Cross-Encoder atua como um "juiz" detalhista, garantindo que o contexto entregue ao LLM seja extremamente relevante, dobrando a precisão do sistema.
-
-## Estudo de Caso: Problema, Solução e Aprendizado
-
-### Problema
-Profissionais que dependem de dados do Banco Central perdem horas lendo PDFs de 80 páginas em busca de parágrafos específicos sobre "metas de inflação" ou "cenário externo". A busca por palavras-chave (Ctrl+F) é falha pois o vocabulário técnico varia ("inflação" vs "IPCA" vs "nível de preços").
-
-### Solução
-Desenvolvimento de um pipeline de ETL não estruturado que converte PDFs em vetores semânticos. O sistema não busca por palavras, mas por **conceitos**. Se o usuário pergunta sobre "custo de vida", o sistema recupera trechos sobre "IPCA", mesmo que a palavra "custo" não apareça, graças aos embeddings multilingues.
-
-### Aprendizado
-*   **Qualidade dos Dados > Modelo**: A maior melhoria de performance não veio de trocar o LLM, mas de melhorar o "chunking" (segmentação) dos PDFs e limpar cabeçalhos/rodapés que poluíam a busca.
-*   **Avaliação Quantitativa**: Implementar métricas como "Hit Rate" foi essencial para sair do "acho que melhorou" para "melhorou 40%". A engenharia de IA exige rigor científico tanto quanto engenharia de software tradicional.
-
----
-
-## Autor
-
-Feito com ❤️ por [Alexsander Lopes Camargos](https://github.com/alexcamargos) 👋 Entre em contato!
-
-[![GitHub](https://img.shields.io/badge/-AlexCamargos-1ca0f1?style=flat-square&labelColor=1ca0f1&logo=github&logoColor=white&link=https://github.com/alexcamargos)](https://github.com/alexcamargos)
-[![Twitter Badge](https://img.shields.io/badge/-@alcamargos-1ca0f1?style=flat-square&labelColor=1ca0f1&logo=twitter&logoColor=white&link=https://twitter.com/alcamargos)](https://twitter.com/alcamargos)
-[![Linkedin Badge](https://img.shields.io/badge/-alexcamargos-1ca0f1?style=flat-square&logo=Linkedin&logoColor=white&link=https://www.linkedin.com/in/alexcamargos/)](https://www.linkedin.com/in/alexcamargos/)
-[![Gmail Badge](https://img.shields.io/badge/-alcamargos@vivaldi.net-1ca0f1?style=flat-square&labelColor=1ca0f1&logo=Gmail&logoColor=white&link=mailto:alcamargos@vivaldi.net)](mailto:alcamargos@vivaldi.net)
-
-## Licença
-Este projeto está sob a licença MIT. Veja o arquivo [LICENSE](LICENSE) para mais detalhes.
+[Especificação técnica](docs/spec.md) · [Licença MIT](LICENSE)
