@@ -3,14 +3,23 @@
 import hashlib
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TypedDict
 
 import requests
 from filelock import FileLock
 
 from lastro_ai import config as Cfg
+
+
+class _RateRow(TypedDict):
+    """Normalized Copom target-rate entry."""
+
+    meeting_number: int
+    reference_date: str
+    selic: float
 
 
 def history_path(root: Path) -> Path | None:
@@ -92,7 +101,7 @@ def refresh_history(raw: Path, interim: Path, processed: Path) -> int:
     records = payload.get("conteudo") if isinstance(payload, dict) else None
     if not isinstance(records, list):
         raise ValueError("Formato inesperado no histórico oficial da Selic.")
-    history = {}
+    history: dict[int, _RateRow] = {}
     for item in records:
         number = item.get("NumeroReuniaoCopom")
         reference = item.get("DataReuniaoCopom")
@@ -100,7 +109,7 @@ def refresh_history(raw: Path, interim: Path, processed: Path) -> int:
         if not number or not reference or rate is None:
             continue
         number = int(number)
-        row = {
+        row: _RateRow = {
             "meeting_number": number,
             "reference_date": str(date.fromisoformat(reference[:10])),
             "selic": float(rate),
@@ -122,7 +131,7 @@ def refresh_history(raw: Path, interim: Path, processed: Path) -> int:
             metadata = {
                 "url": Cfg.COPOM_RATE_HISTORY_URL,
                 "sha256": digest,
-                "collected_at": datetime.now(timezone.utc).isoformat(),
+                "collected_at": datetime.now(UTC).isoformat(),
             }
             _publish_file(receipt, json.dumps(metadata).encode("utf-8"))
     normalized = json.dumps([history[key] for key in sorted(history)]).encode()

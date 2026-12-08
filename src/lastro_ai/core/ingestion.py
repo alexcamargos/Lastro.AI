@@ -5,7 +5,7 @@ import json
 import os
 import re
 from dataclasses import asdict
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urljoin, urlsplit
@@ -159,7 +159,7 @@ def archive_document(
         pdf_path = version / filename
         receipt = version / "source.json"
         with FileLock(version / ".archive.lock"):
-            collected = datetime.now(timezone.utc).isoformat()
+            collected = datetime.now(UTC).isoformat()
             if receipt.exists():
                 saved = json.loads(receipt.read_text("utf-8"))
                 collected = saved["collected_at"]
@@ -226,7 +226,10 @@ def list_copom_minutes(
         raise ValueError("O ano final antecede o ano inicial.")
     with requests.get(
         Cfg.COPOM_MINUTES_LIST_URL,
-        params={"quantidade": Cfg.COPOM_MINUTES_FETCH_LIMIT, "filtro": ""},
+        params={
+            "quantidade": str(Cfg.COPOM_MINUTES_FETCH_LIMIT),
+            "filtro": "",
+        },
         timeout=Cfg.DOWNLOAD_TIMEOUT,
     ) as response:
         response.raise_for_status()
