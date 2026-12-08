@@ -1,0 +1,24 @@
+name: Verificações
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check src tests main.py
+      - run: uv run ruff format --check src tests main.py
+      - run: uv run pytest
+      - run: uv build --wheel
+      - name: Conferir recursos do wheel
+        run: |
+          uv run python -c "from pathlib import Path; from zipfile import ZipFile; names = ZipFile(next(Path('dist').glob('*.whl'))).namelist(); assert {'lastro_ai/prompts/agent.toml', 'lastro_ai/prompts/evaluation.toml'} <= set(names); assert any(n.endswith('/entry_points.txt') for n in names)"
