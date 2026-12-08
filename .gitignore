@@ -29,6 +29,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Dados e Relatórios
+scratch/
 output/
 reports/
 ~$*
