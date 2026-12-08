@@ -60,7 +60,15 @@ keywords = [
 lastro = "lastro_ai.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "pytest-mock", "ruff"]
+dev = [
+    "mypy>=2.4.1",
+    "pandas-stubs>=3.1.2.261202",
+    "pytest",
+    "pytest-cov>=7.1.0",
+    "pytest-mock",
+    "ruff",
+    "types-requests>=2.33.0.20261030",
+]
 
 [build-system]
 requires = ["setuptools>=77.0"]
@@ -81,7 +89,35 @@ line-length = 79
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "BLE001", "B014"]
+select = ["E", "F", "W", "I", "UP", "D", "BLE001", "B014"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.mypy]
+python_version = "3.11"
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = [
+    "altair.*",
+    "chainlit.*",
+    "dotenv.*",
+    "faiss.*",
+    "filelock.*",
+    "fire.*",
+    "groq.*",
+    "langchain_core.*",
+    "langchain_groq.*",
+    "langchain_ollama.*",
+    "langchain_text_splitters.*",
+    "loguru.*",
+    "ollama.*",
+    "pdfplumber.*",
+    "sentence_transformers.*",
+    "streamlit.*",
+]
+ignore_missing_imports = true
 
 [tool.lastro.architecture]
 api = ["lastro_ai.api"]
