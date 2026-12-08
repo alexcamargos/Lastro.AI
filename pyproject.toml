@@ -17,20 +17,24 @@ dependencies = [
     "loguru>=0.7.3",
     "langchain-text-splitters",
     "langchain-core",
-    "langchain-community>=0.4.1",
     "langchain-ollama>=1.0.1",
     "langchain-groq",
     "python-dotenv",
     "chainlit",
     "streamlit",
     "pandas",
+    "altair",
+    "filelock",
+    "groq",
+    "httpx",
+    "ollama",
 ]
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Financial and Insurance Industry",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Natural Language :: Portuguese (Brazilian)",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -52,19 +56,39 @@ keywords = [
     "policy-analysis"
 ]
 
+[project.scripts]
+lastro = "lastro_ai.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "pytest-mock", "ruff"]
+
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages]
-find = { include = ["lastro_ai*"] }
+find = { where = ["src"], include = ["lastro_ai*"] }
 
-[tool.isort]
-profile = "black"
-line_length = 120
+[tool.setuptools.package-data]
+lastro_ai = ["prompts/*.toml"]
 
-[tool.pylint.format]
-max-line-length = 120
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
 
-[tool.black]
-line-length = 120
+[tool.ruff]
+line-length = 79
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "BLE001", "B014"]
+
+[tool.lastro.architecture]
+api = ["lastro_ai.api"]
+impl = ["lastro_ai.agent", "lastro_ai.core", "lastro_ai.web"]
+composition = [
+    "lastro_ai.bootstrap",
+    "lastro_ai.cli",
+    "lastro_ai.web.app",
+    "lastro_ai.web.streamlit_app",
+]
