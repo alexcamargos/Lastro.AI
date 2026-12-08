@@ -57,8 +57,8 @@ def evaluate_pages(pages: list, num_files: int) -> None:
         pages: Normalized published pages.
         num_files: Maximum number of editions to inspect.
     """
-    counts = Counter()
-    empty = Counter()
+    counts: Counter[str] = Counter()
+    empty: Counter[str] = Counter()
     first_editions = sorted({page.metadata["document_id"] for page in pages})[
         : max(num_files, 0)
     ]

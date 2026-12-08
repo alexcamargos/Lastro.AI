@@ -8,6 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
+from typing import Any
 from uuid import uuid4
 
 import faiss
@@ -127,7 +128,7 @@ class VectorStore:
         """
         self.model_name = model_name
         self._model = model
-        self.index = None
+        self.index: Any = None
         self.documents: list[Document] = []
         self.pages: list[Document] = []
         self.document_ids: set[str] = set()
@@ -302,7 +303,7 @@ class VectorStore:
                 for key in ("document_id", "source", "page", "sha256")
             )
             key = hashlib.sha256(
-                f"{identity}\n{doc.page_content}".encode("utf-8")
+                f"{identity}\n{doc.page_content}".encode()
             ).hexdigest()
             if key in seen:
                 continue
@@ -385,7 +386,7 @@ class VectorStore:
                     chunks.extend(split(chunk[middle:], budget))
             return chunks
 
-        documents = []
+        documents: list[Document] = []
         for page in pages:
             metadata = {
                 key: val
@@ -472,8 +473,8 @@ class Corpus:
         """
         self.root = root
         self.model_name = model_name
-        self._generation = None
-        self._store = None
+        self._generation: Path | None = None
+        self._store: VectorStore | None = None
         self._lock = RLock()
 
     def snapshot(self) -> VectorStore:
