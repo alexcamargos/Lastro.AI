@@ -1,0 +1,15 @@
+[[cases]]
+question = "Qual foi a decisão da 269ª reunião do Copom?"
+evidence = ["copom-269"]
+
+[[cases]]
+question = "Compare as decisões das reuniões 268 e 269 do Copom."
+evidence = ["copom-268", "copom-269"]
+
+[[cases]]
+question = "O que diz o RPM de março de 2025 sobre a projeção de inflação?"
+evidence = ["rpm-2025-03"]
+
+[[cases]]
+question = "Qual foi a projeção do RI de dezembro de 2024 para 2025?"
+evidence = ["ri-2024-12"]
