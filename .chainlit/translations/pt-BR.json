@@ -1,0 +1,198 @@
+{
+  "common": {
+    "actions": {
+      "cancel": "Cancelar",
+      "confirm": "Confirmar",
+      "continue": "Continuar",
+      "goBack": "Voltar",
+      "reset": "Restaurar",
+      "submit": "Enviar"
+    },
+    "status": {
+      "loading": "Carregando…",
+      "error": {
+        "default": "Ocorreu um erro",
+        "serverConnection": "Não foi possível conectar ao servidor"
+      }
+    }
+  },
+  "auth": {
+    "login": {
+      "title": "Entre para acessar o Lastro.ai",
+      "form": {
+        "email": {
+          "label": "E-mail",
+          "required": "Informe seu e-mail",
+          "placeholder": "voce@exemplo.com"
+        },
+        "password": {
+          "label": "Senha",
+          "required": "Informe sua senha"
+        },
+        "actions": {"signin": "Entrar"},
+        "alternativeText": {"or": "ou"}
+      },
+      "errors": {
+        "default": "Não foi possível entrar",
+        "signin": "Tente entrar com outra conta",
+        "oauthSignin": "Tente entrar com outra conta",
+        "redirectUriMismatch": "O endereço de retorno difere do cadastrado",
+        "oauthCallback": "Tente entrar com outra conta",
+        "oauthCreateAccount": "Tente entrar com outra conta",
+        "emailCreateAccount": "Tente entrar com outra conta",
+        "callback": "Tente entrar com outra conta",
+        "oauthAccountNotLinked": "Entre com a conta usada originalmente para confirmar sua identidade",
+        "emailSignin": "Não foi possível enviar o e-mail",
+        "emailVerify": "Confira sua caixa de entrada. Enviamos outro e-mail.",
+        "credentialsSignin": "Confira o e-mail e a senha e tente novamente",
+        "sessionRequired": "Entre para acessar esta página"
+      }
+    },
+    "provider": {"continue": "Continuar com {{provider}}"}
+  },
+  "chat": {
+    "input": {
+      "placeholder": "Digite sua pergunta…",
+      "actions": {
+        "send": "Enviar mensagem",
+        "stop": "Interromper resposta",
+        "attachFiles": "Anexar arquivos"
+      }
+    },
+    "commands": {
+      "button": "Ferramentas",
+      "changeTool": "Trocar ferramenta",
+      "availableTools": "Ferramentas disponíveis"
+    },
+    "speech": {
+      "start": "Iniciar gravação",
+      "stop": "Parar gravação",
+      "connecting": "Conectando…"
+    },
+    "fileUpload": {
+      "dragDrop": "Solte os arquivos aqui",
+      "browse": "Selecionar arquivos",
+      "sizeLimit": "Limite",
+      "errors": {
+        "failed": "Não foi possível enviar o arquivo",
+        "cancelled": "Envio cancelado"
+      },
+      "actions": {
+        "cancelUpload": "Cancelar envio",
+        "removeAttachment": "Remover anexo"
+      }
+    },
+    "messages": {
+      "status": {"using": "Usando", "used": "Usado"},
+      "actions": {"copy": {"button": "Copiar mensagem", "success": "Mensagem copiada"}},
+      "feedback": {
+        "positive": "Útil",
+        "negative": "Pouco útil",
+        "edit": "Editar avaliação",
+        "dialog": {
+          "title": "Adicionar comentário",
+          "submit": "Enviar avaliação",
+          "yourFeedback": "Escreva um comentário…"
+        },
+        "status": {"updating": "Atualizando…", "updated": "Avaliação atualizada"}
+      }
+    },
+    "history": {
+      "title": "Últimas perguntas",
+      "empty": "Nenhuma pergunta por enquanto",
+      "show": "Mostrar histórico"
+    },
+    "settings": {
+      "title": "Configurações do chat",
+      "customize": "Escolha o provedor de IA"
+    },
+    "watermark": "Confira as páginas citadas para verificar informações importantes."
+  },
+  "threadHistory": {
+    "sidebar": {
+      "title": "Conversas anteriores",
+      "filters": {"search": "Buscar", "placeholder": "Busque uma conversa…"},
+      "timeframes": {
+        "today": "Hoje",
+        "yesterday": "Ontem",
+        "previous7days": "Últimos 7 dias",
+        "previous30days": "Últimos 30 dias"
+      },
+      "empty": "Nenhuma conversa encontrada",
+      "actions": {"close": "Fechar barra lateral", "open": "Abrir barra lateral"}
+    },
+    "thread": {
+      "untitled": "Conversa sem título",
+      "menu": {"rename": "Renomear", "share": "Compartilhar", "delete": "Excluir"},
+      "actions": {
+        "share": {
+          "title": "Compartilhar conversa",
+          "button": "Compartilhar",
+          "status": {
+            "copied": "Link copiado",
+            "created": "Link de compartilhamento criado",
+            "unshared": "Compartilhamento desativado"
+          },
+          "error": {
+            "create": "Não foi possível criar o link de compartilhamento",
+            "unshare": "Não foi possível desativar o compartilhamento"
+          }
+        },
+        "delete": {
+          "title": "Excluir conversa?",
+          "description": "A conversa e suas mensagens serão removidas permanentemente.",
+          "success": "Conversa excluída",
+          "inProgress": "Excluindo conversa…"
+        },
+        "rename": {
+          "title": "Renomear conversa",
+          "description": "Escolha um nome para a conversa",
+          "form": {"name": {"label": "Nome", "placeholder": "Digite um nome…"}},
+          "success": "Conversa renomeada",
+          "inProgress": "Renomeando conversa…"
+        }
+      }
+    }
+  },
+  "navigation": {
+    "header": {
+      "chat": "Chat",
+      "readme": "Sobre o Lastro.ai",
+      "theme": {"light": "Tema claro", "dark": "Tema escuro", "system": "Seguir o sistema"}
+    },
+    "newChat": {
+      "button": "Nova conversa",
+      "dialog": {
+        "title": "Iniciar nova conversa?",
+        "description": "Ao iniciar uma nova conversa, você perde o histórico da sessão atual.",
+        "tooltip": "Nova conversa"
+      }
+    },
+    "user": {
+      "menu": {"settings": "Configurações", "settingsKey": "S", "apiKeys": "Chaves de API", "logout": "Sair"}
+    }
+  },
+  "apiKeys": {
+    "title": "Chaves de API necessárias",
+    "description": "Informe as chaves exigidas pelo aplicativo. Elas ficam no armazenamento local deste navegador.",
+    "success": {"saved": "Chaves salvas"}
+  },
+  "alerts": {
+    "info": "Informação",
+    "note": "Nota",
+    "tip": "Dica",
+    "important": "Importante",
+    "warning": "Aviso",
+    "caution": "Atenção",
+    "debug": "Diagnóstico",
+    "example": "Exemplo",
+    "success": "Sucesso",
+    "help": "Ajuda",
+    "idea": "Ideia",
+    "pending": "Pendente",
+    "security": "Segurança",
+    "beta": "Beta",
+    "best-practice": "Boa prática"
+  },
+  "components": {"MultiSelectInput": {"placeholder": "Selecione uma opção…"}}
+}
