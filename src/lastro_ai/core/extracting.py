@@ -12,7 +12,8 @@ from langchain_core.documents import Document
 
 from lastro_ai.api.corpus import RawDocument
 
-EXTRACTION_VERSION = 1
+EXTRACTION_VERSION = 2
+_COPOM_HEADER = re.compile(r"Banco Central do Brasil \d+ª Reunião do Copom")
 
 
 def _page_body(page, tables: tuple) -> str:
@@ -43,7 +44,28 @@ def _page_body(page, tables: tuple) -> str:
             for x0, top, x1, bottom in tables
         )
 
-    body = page.filter(outside_table).extract_text() or ""
+    filtered = page.filter(outside_table)
+    body = filtered.extract_text() or ""
+    if page.page_number > 2 and _COPOM_HEADER.fullmatch(
+        body.partition("\n")[0]
+    ):
+        # The early Copom template has two columns between a shared header
+        # and footer. Read the left column before the right one.
+        x0, y0, x1, y1 = filtered.bbox
+        center = x0 + filtered.width * 0.515
+        top = y0 + filtered.height * 0.09
+        bottom = y0 + filtered.height * 0.92
+        regions = (
+            (x0, y0, x1, top),
+            (x0, top, center, bottom),
+            (center, top, x1, bottom),
+            (x0, bottom, x1, y1),
+        )
+        body = "\n".join(
+            part
+            for bounds in regions
+            if (part := filtered.crop(bounds).extract_text())
+        )
     return body.replace("\ufffd", "").strip()
 
 
@@ -128,6 +150,7 @@ def normalize_document(raw: RawDocument, root: Path) -> list[Document]:
     if not any(page.page_content or page.metadata["tables"] for page in pages):
         raise ValueError(f"PDF sem texto extraível: {source.url}")
     metadata = {
+        "extraction_version": EXTRACTION_VERSION,
         "source": source.url,
         "document_id": source.document_id,
         "document_type": source.document_type,
