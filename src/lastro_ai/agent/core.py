@@ -18,17 +18,21 @@ class Answer:
     status: str
     text: str
     sources: tuple[Evidence, ...] = ()
+    citation_groups: tuple[tuple[Evidence, ...], ...] = ()
 
     def markdown(self) -> str:
-        """Render the validated response and official PDF links.
+        """Render the validated response and links to official sources.
 
         Returns:
             Markdown for chat and terminal output.
         """
         links = []
         for source in self.sources:
-            label = f"{source.document_id}, página {source.page}"
-            url = f"{source.url}#page={source.page}"
+            label = source.document_id
+            url = source.url
+            if source.page is not None:
+                label = f"{label}, página {source.page}"
+                url = f"{url}#page={source.page}"
             links.append(f"- [{source.identifier} · {label}]({url})")
         return self.text + (
             "\n\n**Fontes**\n\n" + "\n".join(links) if links else ""
@@ -123,6 +127,7 @@ class LastroAgent:
                     f"{answer.text}\n\nCobertura do acervo até "
                     f"{result.covered_through}.",
                     answer.sources,
+                    answer.citation_groups,
                 )
             return answer
 
@@ -165,6 +170,7 @@ def _validated_answer(raw: str, sources: tuple[Evidence, ...]) -> Answer:
     available = {item.identifier: item for item in sources}
     lines = []
     used = {}
+    groups = []
     for claim in claims:
         if not isinstance(claim, dict):
             return unsupported
@@ -185,5 +191,8 @@ def _validated_answer(raw: str, sources: tuple[Evidence, ...]) -> Answer:
             return unsupported
         labels = tuple(dict.fromkeys(identifiers))
         used.update({key: available[key] for key in labels})
+        groups.append(tuple(available[key] for key in labels))
         lines.append(f"{text.strip()} [{', '.join(labels)}]")
-    return Answer("ok", "\n\n".join(lines), tuple(used.values()))
+    return Answer(
+        "ok", "\n\n".join(lines), tuple(used.values()), tuple(groups)
+    )
