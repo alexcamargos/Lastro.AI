@@ -1,58 +1,21 @@
 """Analyze normalized minutes against the official Selic target history."""
 
 import re
+import tomllib
+import unicodedata
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from decimal import Decimal
+from importlib.resources import files
 from typing import Any
 
 from langchain_core.documents import Document
 
-HAWKISH_TERMS = {
-    "inflação": 2,
-    "expectativas": 2,
-    "desancoragem": 4,
-    "cautela": 2,
-    "contracionista": 3,
-    "aperto": 3,
-    "elevação": 3,
-    "riscos": 2,
-    "incerteza": 2,
-    "incertezas": 2,
-    "resiliência": 2,
-    "resiliente": 2,
-    "hiato": 1,
-    "fiscal": 2,
-    "pressões": 2,
-    "convergência": 2,
-    "meta": 1,
-    "vigilante": 3,
-}
-DOVISH_TERMS = {
-    "desinflação": 4,
-    "desaceleração": 3,
-    "moderação": 3,
-    "ociosidade": 3,
-    "queda": 2,
-    "redução": 3,
-    "flexibilização": 4,
-    "corte": 3,
-    "cortes": 3,
-    "acomodação": 2,
-    "recuo": 2,
-    "arrefecimento": 3,
-}
-NEUTRAL_TERMS = {
-    "balanço de riscos",
-    "política monetária",
-    "selic",
-    "atividade econômica",
-    "mercado de trabalho",
-    "crédito",
-    "câmbio",
-    "commodities",
-    "unanimidade",
-    "próxima reunião",
-}
+_LEXICON_FILE = "copom.toml"
+_NEGATION_PREFIX = (
+    r"(?:sem|ausência de|não há|não houve|não se observam?) "
+    r"(?:(?:[ao]s?|um|uma) )?"
+)
 GUIDANCE = (
     "próxima reunião",
     "passos futuros",
@@ -68,6 +31,289 @@ _DECISION = re.compile(
     r".{0,100}?\b(\d{1,2},\d{1,2})\s*%\s*a\s*\.\s*a\s*\.",
     re.I,
 )
+_SENTENCE_BREAK = re.compile(
+    r"(?<!\ba\.)(?<=[.!?])\s+(?:\d{1,2}\.\s+)?(?=[A-ZÀ-Ú])"
+)
+_PAGE_HEADER = re.compile(
+    r"\A(?:\d+ª Reunião\s+COPOM\s+[^\n]+|"
+    r"(?P<legacy>Banco Central do Brasil \d+ª Reunião do Copom))\s*",
+    re.I,
+)
+_READING_TOPICS = (
+    (
+        "Decisão e votação",
+        r"(?:\bdecidi(?:u|ram)\b.{0,180}\b(?:selic|taxa básica))"
+        r"|(?:\bvotaram (?:pela|por essa|por esta)\b.{0,40}\bdecisão\b)",
+        "Como o Copom justificou a decisão sobre a Selic na {meeting} "
+        "e como foi a votação?",
+    ),
+    (
+        "Inflação e expectativas",
+        r"\b(?:expectativas de inflação|projeções de inflação|"
+        r"inflação (?:cheia|ao consumidor)|pesquisa focus)\b",
+        "O que a ata da {meeting} diz sobre inflação e expectativas do Focus?",
+    ),
+    (
+        "Atividade e emprego",
+        r"\b(?:atividade econômica|mercado de trabalho)\b",
+        "Qual foi a avaliação do Copom sobre atividade e emprego na "
+        "{meeting}?",
+    ),
+    (
+        "Cenário externo",
+        r"\b(?:cenário externo|ambiente externo|economias avançadas)\b",
+        "Quais fatores externos entraram na avaliação da {meeting}?",
+    ),
+    (
+        "Riscos para a inflação",
+        r"\b(?:riscos? de (?:alta|baixa)|riscos? (?:altistas?|baixistas?)|"
+        r"balanço de riscos|assimetria (?:altista|baixista))\b",
+        "Quais riscos de alta e de baixa para a inflação o Copom destacou "
+        "na {meeting}?",
+    ),
+    (
+        "Orientação para os próximos passos",
+        r"\b(?:próxim[oa]s? (?:reuni(?:ão|ões)|passos?)|passos futuros|"
+        r"ajustes? futuros?|estratégia em curso|manutenção.{0,90}"
+        r"período (?:prolongado|suficientemente)|poderá retomar|"
+        r"seguirá acompanhando|continuará acompanhando)\b",
+        "O que o Copom sinalizou sobre os próximos passos na {meeting} "
+        "e de quais condições eles dependiam?",
+    ),
+)
+_MACRO_CONTEXT = (
+    r"\b(?:pesquisa Focus|apuradas pel[oa] Focus)\b",
+    r"\b(?:projeções? (?:do Copom |de inflação )?no cenário de referência|"
+    r"cenário de referência.{0,70}(?:IPCA|inflação))\b",
+    r"\b(?:política fiscal|disciplina fiscal|"
+    r"dívida pública|arcabouço fiscal)\b",
+    r"\b(?:depreciação cambial|taxa de câmbio|repasse cambial)\b",
+    r"\briscos? de alta\b",
+    r"\briscos? de baixa\b",
+)
+
+
+@dataclass(frozen=True)
+class CopomLexicon:
+    """Store weighted expressions and neutral vocabulary for one analysis."""
+
+    hawkish: dict[str, int]
+    dovish: dict[str, int]
+    neutral: tuple[str, ...]
+    neutral_threshold: float
+
+
+def copom_lexicon_source() -> bytes:
+    """Read the packaged lexicon without caching edits across reruns.
+
+    Returns:
+        TOML bytes that identify this version of the lexicon.
+    """
+    return files("lastro_ai").joinpath("lexicons", _LEXICON_FILE).read_bytes()
+
+
+def _normalized_expression(text: str) -> str:
+    """Normalize case, Unicode composition and layout whitespace.
+
+    Args:
+        text: Minutes excerpt or monitored expression.
+
+    Returns:
+        Text suitable for literal matching.
+    """
+    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def load_copom_lexicon(source: bytes | None = None) -> CopomLexicon:
+    """Validate the lexicon before scoring or aggregating any minutes.
+
+    Args:
+        source: Pinned TOML bytes, or the packaged file when omitted.
+
+    Returns:
+        Lexicon used for the current analysis.
+
+    Raises:
+        ValueError: The file has invalid syntax, terms, weights or threshold.
+    """
+    if source is None:
+        source = copom_lexicon_source()
+    try:
+        data = tomllib.loads(source.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError(
+            f"Léxico {_LEXICON_FILE} inválido: {error}"
+        ) from error
+    if data.keys() != {"scoring", "hawkish", "dovish", "neutral"}:
+        raise ValueError(f"Seções inválidas no léxico {_LEXICON_FILE}")
+    scoring = data["scoring"]
+    if isinstance(scoring, dict) and scoring.keys() == {"neutral_threshold"}:
+        threshold = scoring["neutral_threshold"]
+    else:
+        raise ValueError(f"Seção [scoring] inválida em {_LEXICON_FILE}")
+    if type(threshold) not in (int, float) or not 0 < threshold <= 1:
+        raise ValueError(f"Limiar neutro inválido em {_LEXICON_FILE}")
+
+    for group in ("hawkish", "dovish"):
+        weights = data[group]
+        if not isinstance(weights, dict) or not weights:
+            raise ValueError(f"Seção [{group}] inválida em {_LEXICON_FILE}")
+        for term, weight in weights.items():
+            if type(weight) is not int or weight <= 0:
+                raise ValueError(f"Peso inválido para {term!r} em [{group}]")
+    neutral = data["neutral"]
+    if not isinstance(neutral, dict) or neutral.keys() != {"terms"}:
+        raise ValueError(f"Seção [neutral] inválida em {_LEXICON_FILE}")
+    terms = neutral["terms"]
+    if not isinstance(terms, list) or not terms:
+        raise ValueError(f"Seção [neutral] sem termos em {_LEXICON_FILE}")
+    all_terms = [*data["hawkish"], *data["dovish"], *terms]
+    seen: set[str] = set()
+    for term in all_terms:
+        if (
+            not isinstance(term, str)
+            or not term
+            or term != _normalized_expression(term)
+            or not term[0].isalnum()
+            or not term[-1].isalnum()
+            or term in seen
+        ):
+            raise ValueError(f"Termo inválido ou repetido: {term!r}")
+        seen.add(term)
+    return CopomLexicon(
+        data["hawkish"], data["dovish"], tuple(terms), float(threshold)
+    )
+
+
+def copom_page_has_reading_order(page: Document) -> bool:
+    """Check whether a page uses a supported reading order.
+
+    Args:
+        page: Published physical page of the minutes.
+
+    Returns:
+        Whether the page can be used for excerpts and summaries.
+    """
+    header = _PAGE_HEADER.match(page.page_content)
+    return not (
+        page.metadata["page"] > 2
+        and header is not None
+        and header.group("legacy")
+        and page.metadata.get("extraction_version", 1) < 2
+    )
+
+
+def _page_sentences(pages: list[Document]) -> list[tuple[str, int]]:
+    """Read complete sentences with their PDF page numbers.
+
+    Args:
+        pages: Physical pages ordered by page number.
+
+    Returns:
+        Sentences with normalized whitespace and original page numbers.
+    """
+    sentences = []
+    for page in pages:
+        text = _PAGE_HEADER.sub("", page.page_content)
+        if "Horário" in text and "Presentes:" in text:
+            continue
+        text = re.sub(
+            r"(?m)^(?:[A-D]\) .*|\d+\s*(?:bcb\.gov\.br)?)$", "", text
+        )
+        blocks = re.split(r"\n\s*\n|(?m:^\d{1,2}\.\s+)(?=[A-ZÀ-Ú])", text)
+        for block in blocks:
+            paragraph = re.sub(r"\s+", " ", block).strip()
+            for sentence in _SENTENCE_BREAK.split(paragraph):
+                if len(sentence) >= 45 and sentence.endswith("."):
+                    sentences.append((sentence, page.metadata["page"]))
+    return sentences
+
+
+def _matching_excerpts(
+    sentences: list[tuple[str, int]], pattern: str
+) -> list[tuple[str, int]]:
+    """Find bounded excerpts around matching terms.
+
+    Args:
+        sentences: Normalized sentences with their PDF page numbers.
+        pattern: Expression for the topic to find.
+
+    Returns:
+        Excerpts in document order with their page numbers.
+    """
+    matches = []
+    for sentence, page in sentences:
+        match = re.search(pattern, sentence, re.IGNORECASE)
+        if match is None:
+            continue
+        excerpt = sentence
+        if len(sentence) > 600:
+            start = sentence.rfind(" ", 0, max(match.start() - 80, 0))
+            end = sentence.find(" ", max(start + 530, match.end()))
+            excerpt = sentence[start + 1 : end if end >= 0 else None]
+            if start >= 0:
+                excerpt = "… " + excerpt
+            if end >= 0:
+                excerpt += " …"
+        matches.append((excerpt, page))
+    return matches
+
+
+def reading_guide(
+    meeting: int, pages: list[Document]
+) -> tuple[list[dict], list[str]]:
+    """Select cited excerpts and prepare follow-up questions for the meeting.
+
+    Args:
+        meeting: Copom meeting number.
+        pages: Physical pages ordered by page number.
+
+    Returns:
+        Topic excerpts and questions for topics covered in the minutes.
+    """
+    sentences = _page_sentences(pages)
+    briefs = []
+    questions = []
+    for title, pattern, question in _READING_TOPICS:
+        matches = _matching_excerpts(sentences, pattern)
+        if not matches:
+            continue
+        if title == "Riscos para a inflação":
+            selected = (
+                [matches[0], matches[-1]] if len(matches) > 1 else matches
+            )
+        elif title == "Decisão e votação":
+            selected = matches[-2:]
+        elif title == "Orientação para os próximos passos":
+            selected = matches[-1:]
+        else:
+            selected = matches[:1]
+        briefs.append({"topic": title, "excerpts": selected})
+        questions.append(
+            question.format(meeting=f"{meeting}ª reunião do Copom")
+        )
+    if not questions:
+        questions.append(
+            f"Quais são os destaques da ata da {meeting}ª reunião?"
+        )
+    return briefs, questions
+
+
+def macro_context(pages: list[Document]) -> list[tuple[str, int]]:
+    """Find evidence on projections, fiscal conditions and risk channels.
+
+    Args:
+        pages: Published pages of the selected Copom minutes.
+
+    Returns:
+        At most one excerpt per topic.
+    """
+    sentences = _page_sentences(pages)
+    return [
+        matches[0]
+        for pattern in _MACRO_CONTEXT
+        if (matches := _matching_excerpts(sentences, pattern))
+    ]
 
 
 def _decision_from_change(change: float | Decimal | None) -> str:
@@ -106,40 +352,66 @@ def _matching_sentences(text: str, patterns: tuple[str, ...]) -> str:
     return " ".join(matches[-2:])[:900] if matches else "Trecho indisponível."
 
 
-def _vocabulary(text: str) -> dict[str, int]:
+def _directional_pattern(lexicon: CopomLexicon) -> re.Pattern[str]:
+    """Prioritize specific forms when two matches start at the same word.
+
+    Args:
+        lexicon: Weighted expressions for both directions.
+
+    Returns:
+        Pattern that marks directly negated expressions for exclusion.
+    """
+    terms = sorted((*lexicon.hawkish, *lexicon.dovish), key=len, reverse=True)
+    alternatives = "|".join(re.escape(term) for term in terms)
+    return re.compile(
+        rf"\b(?P<negated>{_NEGATION_PREFIX})?(?P<term>{alternatives})\b"
+    )
+
+
+def _vocabulary(
+    text: str,
+    directional: re.Pattern[str],
+    neutral: tuple[str, ...],
+) -> dict[str, int]:
     """Count monitored whole words and phrases in one copy of the minutes.
 
     Args:
         text: Normalized body with no overlapping chunks.
+        directional: Pattern for the phrases that contribute to the score.
+        neutral: Standalone indicators counted for vocabulary only.
 
     Returns:
         Nonzero occurrences per monitored expression.
     """
-    weighted = set(HAWKISH_TERMS) | set(DOVISH_TERMS) | NEUTRAL_TERMS
-    return {
-        term: count
-        for term in sorted(weighted)
-        if (
-            count := len(
-                re.findall(r"\b" + re.escape(term) + r"\b", text.casefold())
-            )
-        )
-    }
+    normalized = _normalized_expression(text)
+    counts = Counter(
+        match["term"]
+        for match in directional.finditer(normalized)
+        if match["negated"] is None
+    )
+    for term in neutral:
+        if count := len(re.findall(rf"\b{re.escape(term)}\b", normalized)):
+            counts[term] = count
+    return dict(counts)
 
 
 def build_copom_analyses(
     pages: list[Document],
     rates: list[dict[str, Any]],
+    lexicon: CopomLexicon | None = None,
 ) -> list[dict[str, Any]]:
     """Join normalized minutes and actual rate targets by meeting number.
 
     Args:
         pages: Published physical document pages.
         rates: Official rate history with meeting numbers and Selic targets.
+        lexicon: Pinned vocabulary, or the packaged default when omitted.
 
     Returns:
         Dashboard metrics ordered by meeting number.
     """
+    lexicon = lexicon if lexicon is not None else load_copom_lexicon()
+    directional = _directional_pattern(lexicon)
     grouped: defaultdict[int, dict[int, Document]] = defaultdict(dict)
     for page in pages:
         meta = page.metadata
@@ -166,20 +438,28 @@ def build_copom_analyses(
         )
         found = _DECISION.findall(text)
         document_rate = float(found[-1].replace(",", ".")) if found else None
-        vocabulary = _vocabulary(text)
+        vocabulary = _vocabulary(text, directional, lexicon.neutral)
         hawkish = sum(
-            count * HAWKISH_TERMS.get(term, 0)
+            count * lexicon.hawkish.get(term, 0)
             for term, count in vocabulary.items()
         )
         dovish = sum(
-            count * DOVISH_TERMS.get(term, 0)
+            count * lexicon.dovish.get(term, 0)
             for term, count in vocabulary.items()
         )
         score = (hawkish - dovish) / max(hawkish + dovish, 1)
         label = (
             "hawkish"
-            if score >= 0.12
-            else ("dovish" if score <= -0.12 else "neutro")
+            if score >= lexicon.neutral_threshold
+            else (
+                "dovish" if score <= -lexicon.neutral_threshold else "neutro"
+            )
+        )
+        reading_ready = all(
+            copom_page_has_reading_order(page) for page in ordered
+        )
+        briefs, questions = reading_guide(
+            meeting, ordered if reading_ready else []
         )
         analyses.append(
             {
@@ -200,20 +480,27 @@ def build_copom_analyses(
                     text, ("balanço de riscos",)
                 ),
                 "vocabulary": vocabulary,
+                "briefs": briefs,
+                "questions": questions,
+                "reading_ready": reading_ready,
             }
         )
     return analyses
 
 
-def vocabulary_summary(analyses: list[dict]) -> list[dict]:
+def vocabulary_summary(
+    analyses: list[dict], lexicon: CopomLexicon | None = None
+) -> list[dict]:
     """Aggregate monitored terms by raw count and meeting coverage.
 
     Args:
         analyses: Per-meeting results.
+        lexicon: Vocabulary used by the analyses, or the packaged default.
 
     Returns:
         Term counts and their lexical classifications.
     """
+    lexicon = lexicon if lexicon is not None else load_copom_lexicon()
     totals: Counter[str] = Counter()
     meetings: Counter[str] = Counter()
     for row in analyses:
@@ -224,12 +511,12 @@ def vocabulary_summary(analyses: list[dict]) -> list[dict]:
         {
             "termo": term,
             "classe": "hawkish"
-            if term in HAWKISH_TERMS
-            else ("dovish" if term in DOVISH_TERMS else "neutro"),
+            if term in lexicon.hawkish
+            else ("dovish" if term in lexicon.dovish else "neutro"),
             "ocorrencias": count,
             "atas": meetings[term],
         }
-        for term, count in totals.most_common(50)
+        for term, count in totals.most_common()
     ]
 
 

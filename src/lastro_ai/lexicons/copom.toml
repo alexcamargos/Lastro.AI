@@ -1,0 +1,151 @@
+# Expressões das atas do Copom. Pesos editoriais: 3 para sinais de política,
+# 2 para inflação e expectativas, 1 para sinais auxiliares de cenário.
+# Cada grafia é literal. Cadastre as variantes observadas separadamente.
+# Evidência: https://www.bcb.gov.br/publicacoes/atascopom
+
+[scoring]
+neutral_threshold = 0.12
+
+[hawkish]
+# Decisão, postura e orientação futura
+"decidiu elevar a taxa básica de juros" = 3
+"decidiu elevar a taxa selic" = 3
+"decidiu, por unanimidade, elevar a taxa básica de juros" = 3
+"aperto monetário" = 2
+"ciclo de aperto" = 3
+"ciclo de elevação de juros" = 3
+"elevação dos juros" = 3
+"interrupção do processo de flexibilização" = 3
+"política monetária contracionista" = 1
+"política monetária restritiva" = 1
+"política monetária restritiva por período prolongado" = 3
+"política monetária mais contracionista" = 3
+"política monetária mais restritiva" = 3
+"patamar significativamente contracionista" = 2
+"patamar significativamente contracionista por período prolongado" = 3
+"patamar significativamente contracionista por período bastante prolongado" = 3
+"contracionista por período prolongado" = 3
+"contracionista por período bastante prolongado" = 3
+"juros por período prolongado" = 3
+"juros por período bastante prolongado" = 3
+"restrição monetária maior" = 3
+"retomar o ciclo de aperto" = 3
+"retomada do ciclo de aperto" = 3
+# Inflação, projeções e expectativas
+"inflação acima da meta" = 2
+"inflação elevada" = 2
+"inflação mais elevada" = 2
+"inflação persistente" = 2
+"alta da inflação" = 2
+"aceleração da inflação" = 2
+"pressão inflacionária" = 2
+"pressões inflacionárias" = 2
+"pressões inflacionárias mais persistentes" = 2
+"desinflação mais lenta" = 2
+"desinflação mais lento" = 2
+"menor velocidade da desinflação" = 2
+"desancoragem das expectativas" = 2
+"expectativas desancoradas" = 2
+"expectativas de inflação desancoradas" = 2
+"expectativas de inflação mais desancoradas" = 2
+"expectativas de inflação mais elevadas" = 2
+"elevação das expectativas de inflação" = 2
+"projeções de inflação elevadas" = 2
+# Balanço de riscos, demanda e ociosidade
+"assimetria altista" = 2
+"balanço de riscos assimétrico para cima" = 2
+"risco altista" = 1
+"riscos altistas" = 1
+"risco de alta" = 1
+"riscos de alta" = 1
+"aceleração da atividade econômica" = 1
+"hiato positivo" = 1
+"hiato do produto positivo" = 1
+"hiato do produto mais positivo" = 1
+"hiato do produto mais apertado" = 1
+"redução da ociosidade" = 1
+"diminuição da ociosidade" = 1
+"mercado de trabalho aquecido" = 1
+"mercado de trabalho segue aquecido" = 1
+"mercado de trabalho robusto" = 1
+"resiliência da atividade econômica" = 1
+
+[dovish]
+# Decisão, postura e orientação futura
+"decidiu reduzir a taxa básica de juros" = 3
+"decidiu reduzir a taxa selic" = 3
+"decidiu, por unanimidade, reduzir a taxa básica de juros" = 3
+"reduzir a taxa selic" = 3
+"redução da taxa básica de juros" = 3
+"ciclo de flexibilização" = 3
+"flexibilização da política monetária" = 3
+"flexibilização monetária" = 3
+"política monetária estimulativa" = 1
+"política monetária expansionista" = 1
+"estímulo monetário extraordinariamente elevado" = 3
+"interrupção no ciclo de elevação de juros" = 3
+# Inflação, projeções e expectativas
+"inflação abaixo da meta" = 2
+"inflação menor" = 2
+"inflação mais benigna" = 2
+"queda da inflação" = 2
+"arrefecimento da inflação" = 2
+"pressões desinflacionárias" = 2
+"desinflação mais célere" = 2
+"desinflação mais veloz" = 2
+"expectativas de inflação ancoradas" = 2
+"reancoragem parcial das expectativas" = 2
+"redução das expectativas de inflação" = 2
+"queda das expectativas de inflação" = 2
+"inflação convergindo para a meta" = 2
+# Balanço de riscos, demanda e ociosidade
+"assimetria baixista" = 2
+"risco baixista" = 1
+"riscos baixistas" = 1
+"risco de baixa" = 1
+"riscos de baixa" = 1
+"arrefecimento da demanda" = 1
+"enfraquecimento da demanda" = 1
+"moderação da atividade" = 1
+"desaceleração da atividade" = 1
+"desaceleração da economia" = 1
+"desaceleração do crescimento" = 1
+"desaceleração gradual do crescimento" = 1
+"desaceleração mais acentuada da demanda agregada" = 1
+"desaceleração do crédito" = 1
+"desaceleração do saldo de crédito" = 1
+"desaceleração na concessão de crédito" = 1
+"desaceleração na concessão do crédito" = 1
+"moderação de crescimento" = 1
+"moderação do crescimento" = 1
+"moderação no crescimento" = 1
+"crescimento mais moderado" = 1
+"recuo da atividade" = 1
+"aumento da ociosidade" = 1
+"hiato do produto negativo" = 1
+
+[neutral]
+# Indicadores, temas e palavras que dependem do que vem antes ou depois.
+terms = [
+    "atividade econômica",
+    "balanço de riscos",
+    "commodities",
+    "convergência da inflação à meta",
+    "convergência da inflação para a meta",
+    "crédito",
+    "câmbio",
+    "desinflação",
+    "expectativas de inflação",
+    "hiato do produto",
+    "incerteza",
+    "inflação",
+    "ipca",
+    "mercado de trabalho",
+    "núcleos de inflação",
+    "política fiscal",
+    "política monetária",
+    "próxima reunião",
+    "riscos",
+    "selic",
+    "unanimidade",
+]
