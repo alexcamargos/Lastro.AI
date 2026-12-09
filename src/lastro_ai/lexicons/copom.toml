@@ -149,3 +149,25 @@ terms = [
     "selic",
     "unanimidade",
 ]
+
+[guidance]
+# Regras de orientação nas seções de condução e decisão do Copom.
+# Cada expressão regular procura uma afirmação sobre passos futuros.
+easing = [
+    '\b(?:o comitê|o copom|os membros do comitê)(?:, [^,]{1,60},)? (?:antevê|anteveem|antecipa|antecipam)(?:, [^,]{1,65},)? (?:uma )?(?:redução de mesma magnitude|redução da taxa|reduzir a taxa|iniciar a flexibilização da política monetária|cortes? de juros)\b',
+    '\bos membros do comitê concordaram unanimemente com a expectativa de cortes\b',
+    '\bo comitê julgou adequado sinalizar o início de um ciclo de redução da taxa de juros\b',
+]
+tightening = [
+    '\b(?:o comitê|o copom)(?:, [^,]{1,60},)? (?:antevê|antecipa)(?:, [^,]{1,65},)? (?:uma )?(?:elevar a taxa|elevação da taxa|alta dos juros)\b',
+]
+conditional_tightening = [
+    '\bnão hesitará em (?:elevar a taxa (?:básica )?de juros|elevar a selic|retomar o ciclo de alta)\b',
+]
+repeat_adjustment = [
+    '\b(?:o comitê|o copom) antevê(?:, [^,]{1,65},)? [^.!?]{0,105}\bajustes?,? (?:da mesma|de mesma|de menor|de igual ou menor) magnitude\b',
+]
+open = [
+    '\b(?:magnitude|ritmo) do ciclo de calibração será ajustad[ao]\b',
+    '\bprocesso parcimonioso de inflexão na próxima reunião\b',
+]

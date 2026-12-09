@@ -39,6 +39,13 @@ _PAGE_HEADER = re.compile(
     r"(?P<legacy>Banco Central do Brasil \d+ª Reunião do Copom))\s*",
     re.I,
 )
+_POLICY_SECTION = re.compile(
+    r"(?im)^[CD]\)[ \t]*(?:discussão sobre a condução|decisão de política)"
+    r"[^\n]*$"
+)
+_AFTER_POLICY = re.compile(
+    r"(?im)^(?:[E-Z]\)[ \t]|notas? de rodapé|informações da reunião)"
+)
 _READING_TOPICS = (
     (
         "Decisão e votação",
@@ -101,6 +108,7 @@ class CopomLexicon:
     dovish: dict[str, int]
     neutral: tuple[str, ...]
     neutral_threshold: float
+    guidance_patterns: dict[str, re.Pattern[str]]
 
 
 def copom_lexicon_source() -> bytes:
@@ -124,6 +132,48 @@ def _normalized_expression(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
 
 
+def _compile_guidance(
+    rules: object,
+) -> dict[str, re.Pattern[str]]:
+    """Compile the rules for identifying forward guidance.
+
+    Args:
+        rules: Parsed TOML table with a list of expressions per label.
+
+    Returns:
+        Case-insensitive patterns indexed by guidance type.
+
+    Raises:
+        ValueError: The table or a regular expression is invalid.
+    """
+    expected = {
+        "easing",
+        "tightening",
+        "conditional_tightening",
+        "repeat_adjustment",
+        "open",
+    }
+    if not isinstance(rules, dict) or rules.keys() != expected:
+        raise ValueError(f"Seção [guidance] inválida em {_LEXICON_FILE}")
+    compiled = {}
+    for kind, patterns in rules.items():
+        if (
+            not isinstance(patterns, list)
+            or not patterns
+            or not all(
+                isinstance(rule, str) and rule.strip() for rule in patterns
+            )
+        ):
+            raise ValueError(f"Regras de orientação inválidas para {kind!r}")
+        try:
+            compiled[kind] = re.compile("|".join(patterns), re.IGNORECASE)
+        except re.error as error:
+            raise ValueError(
+                f"Expressão inválida em [guidance].{kind}"
+            ) from error
+    return compiled
+
+
 def load_copom_lexicon(source: bytes | None = None) -> CopomLexicon:
     """Validate the lexicon before scoring or aggregating any minutes.
 
@@ -144,7 +194,8 @@ def load_copom_lexicon(source: bytes | None = None) -> CopomLexicon:
         raise ValueError(
             f"Léxico {_LEXICON_FILE} inválido: {error}"
         ) from error
-    if data.keys() != {"scoring", "hawkish", "dovish", "neutral"}:
+    sections = {"scoring", "hawkish", "dovish", "neutral"}
+    if data.keys() not in (sections, sections | {"guidance"}):
         raise ValueError(f"Seções inválidas no léxico {_LEXICON_FILE}")
     scoring = data["scoring"]
     if isinstance(scoring, dict) and scoring.keys() == {"neutral_threshold"}:
@@ -181,7 +232,11 @@ def load_copom_lexicon(source: bytes | None = None) -> CopomLexicon:
             raise ValueError(f"Termo inválido ou repetido: {term!r}")
         seen.add(term)
     return CopomLexicon(
-        data["hawkish"], data["dovish"], tuple(terms), float(threshold)
+        data["hawkish"],
+        data["dovish"],
+        tuple(terms),
+        float(threshold),
+        _compile_guidance(data["guidance"]) if "guidance" in data else {},
     )
 
 
@@ -203,20 +258,33 @@ def copom_page_has_reading_order(page: Document) -> bool:
     )
 
 
-def _page_sentences(pages: list[Document]) -> list[tuple[str, int]]:
+def _page_sentences(
+    pages: list[Document], *, policy_only: bool = False
+) -> list[tuple[str, int]]:
     """Read complete sentences with their PDF page numbers.
 
     Args:
         pages: Physical pages ordered by page number.
+        policy_only: Read only policy deliberation and decision sections.
 
     Returns:
         Sentences with normalized whitespace and original page numbers.
     """
     sentences = []
+    in_policy = not policy_only
     for page in pages:
         text = _PAGE_HEADER.sub("", page.page_content)
         if "Horário" in text and "Presentes:" in text:
             continue
+        if not in_policy:
+            start = _POLICY_SECTION.search(text)
+            if start is None:
+                continue
+            text = text[start.end() :]
+            in_policy = True
+        end = _AFTER_POLICY.search(text) if policy_only else None
+        if end is not None:
+            text = text[: end.start()]
         text = re.sub(
             r"(?m)^(?:[A-D]\) .*|\d+\s*(?:bcb\.gov\.br)?)$", "", text
         )
@@ -226,11 +294,13 @@ def _page_sentences(pages: list[Document]) -> list[tuple[str, int]]:
             for sentence in _SENTENCE_BREAK.split(paragraph):
                 if len(sentence) >= 45 and sentence.endswith("."):
                     sentences.append((sentence, page.metadata["page"]))
+        if end is not None:
+            break
     return sentences
 
 
 def _matching_excerpts(
-    sentences: list[tuple[str, int]], pattern: str
+    sentences: list[tuple[str, int]], pattern: str | re.Pattern[str]
 ) -> list[tuple[str, int]]:
     """Find bounded excerpts around matching terms.
 
@@ -242,8 +312,11 @@ def _matching_excerpts(
         Excerpts in document order with their page numbers.
     """
     matches = []
+    compiled = (
+        re.compile(pattern, re.I) if isinstance(pattern, str) else pattern
+    )
     for sentence, page in sentences:
-        match = re.search(pattern, sentence, re.IGNORECASE)
+        match = compiled.search(sentence)
         if match is None:
             continue
         excerpt = sentence
@@ -257,6 +330,48 @@ def _matching_excerpts(
                 excerpt += " …"
         matches.append((excerpt, page))
     return matches
+
+
+def _direction_for_next_steps(
+    pages: list[Document],
+    change: Decimal | None,
+    patterns: dict[str, re.Pattern[str]],
+) -> tuple[str, list[tuple[str, int]]]:
+    """Find policy guidance with one cited excerpt per signaled direction.
+
+    Args:
+        pages: Published minutes with supported reading order.
+        change: Current official rate change to resolve a repeated adjustment.
+        patterns: Rules compiled from the configured lexicon.
+
+    Returns:
+        Direction label and the supporting excerpts with PDF page numbers.
+    """
+    if not pages or not patterns:
+        return "Leitura indisponível", []
+    sentences = _page_sentences(pages, policy_only=True)
+    evidence = {
+        kind: matches[-1]
+        for kind, pattern in patterns.items()
+        if (matches := _matching_excerpts(sentences, pattern))
+    }
+    if change and "repeat_adjustment" in evidence:
+        kind = "tightening" if change > 0 else "easing"
+        evidence.setdefault(kind, evidence["repeat_adjustment"])
+    easing = evidence.get("easing")
+    tightening = evidence.get("tightening")
+    conditional = evidence.get("conditional_tightening")
+    if easing and (opposing := tightening or conditional):
+        return "Sinais em direções distintas", [easing, opposing]
+    if easing:
+        return "Sinal de corte", [easing]
+    if tightening:
+        return "Sinal de alta", [tightening]
+    if conditional:
+        return "Possibilidade de alta", [conditional]
+    if evidence.get("open"):
+        return "Sem direção explícita", [evidence["open"]]
+    return "Direção não identificada", []
 
 
 def reading_guide(
@@ -461,6 +576,11 @@ def build_copom_analyses(
         briefs, questions = reading_guide(
             meeting, ordered if reading_ready else []
         )
+        guidance_label, guidance_excerpts = _direction_for_next_steps(
+            ordered if reading_ready else [],
+            change,
+            lexicon.guidance_patterns,
+        )
         analyses.append(
             {
                 "meeting_number": meeting,
@@ -473,6 +593,8 @@ def build_copom_analyses(
                 "decision": _decision_from_change(change),
                 "sentiment_score": round(score, 3),
                 "sentiment_label": label,
+                "guidance_label": guidance_label,
+                "guidance_excerpts": guidance_excerpts,
                 "hawkish_hits": hawkish,
                 "dovish_hits": dovish,
                 "forward_guidance": _matching_sentences(text, GUIDANCE),
