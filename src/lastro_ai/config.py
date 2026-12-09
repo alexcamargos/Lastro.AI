@@ -13,6 +13,7 @@ RAW_DATA_DIR = DATA_DIR / "raw"
 INTERIM_DIR = DATA_DIR / "interim"
 VECTOR_STORE_DIR = DATA_DIR / "processed" / "bcb" / "documents"
 SELIC_HISTORY_DIR = DATA_DIR / "processed" / "bcb" / "selic"
+FOCUS_HISTORY_DIR = DATA_DIR / "processed" / "bcb" / "focus"
 
 BCB_BASE_URL = "https://www.bcb.gov.br"
 BASE_REPORT_URL = f"{BCB_BASE_URL}/content/ri/relatorioinflacao/"
@@ -21,6 +22,9 @@ COPOM_MINUTES_LIST_URL = (
 )
 COPOM_RATE_HISTORY_URL = (
     f"{BCB_BASE_URL}/api/servico/sitebcb/historicotaxasjuros"
+)
+FOCUS_CATALOG_URL = (
+    "https://dadosabertos.bcb.gov.br/dataset/expectativas-mercado"
 )
 COPOM_MINUTES_DEFAULT_START_YEAR = 2020
 COPOM_MINUTES_FETCH_LIMIT = 1000
@@ -48,3 +52,4 @@ GROQ_MODEL_NAME = os.getenv("GROQ_MODEL_NAME", "openai/gpt-oss-20b")
 
 WEB_APP_PATH = PACKAGE_DIR / "web" / "app.py"
 STREAMLIT_APP_PATH = WEB_APP_PATH.with_name("streamlit_app.py")
+CHAT_URL = os.getenv("LASTRO_CHAT_URL", "http://127.0.0.1:8000")
