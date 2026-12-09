@@ -1,0 +1,30 @@
+[client]
+toolbarMode = "viewer"
+showErrorDetails = "none"
+
+[theme]
+font = "sans serif"
+headingFontSizes = ["2.75rem", "1.7rem", "1.25rem", "1.05rem", "1rem", "0.9rem"]
+baseRadius = "0.65rem"
+buttonRadius = "0.5rem"
+showWidgetBorder = true
+linkUnderline = true
+chartCategoricalColors = ["#9573C7", "#4289A8", "#B47355"]
+
+[theme.light]
+primaryColor = "#08675A"
+backgroundColor = "#F8FAF9"
+secondaryBackgroundColor = "#EAF1EF"
+textColor = "#081713"
+linkColor = "#08675A"
+borderColor = "#9AAFA9"
+dataframeHeaderBackgroundColor = "#EAF1EF"
+
+[theme.dark]
+primaryColor = "#BD93F9"
+backgroundColor = "#282A36"
+secondaryBackgroundColor = "#303241"
+textColor = "#DADCE8"
+linkColor = "#A5D9ED"
+borderColor = "#8589A3"
+dataframeHeaderBackgroundColor = "#383B4B"
