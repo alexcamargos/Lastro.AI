@@ -11,6 +11,7 @@ from lastro_ai import bootstrap
 from lastro_ai import config as Cfg
 from lastro_ai.agent.tools.retrieval import resolve_scope
 from lastro_ai.core.copom_analytics import build_copom_analyses
+from lastro_ai.core.prompts import load_system_prompt, load_task_prompt
 
 
 def test_dashboard_refresh_and_publication_are_visible(mocker):
@@ -249,3 +250,33 @@ def test_macro_analysis_pins_coverage_and_links(coverage, mocker):
         assert f"]({Cfg.FOCUS_CATALOG_URL})" in result
     else:
         assert "não conseguiu relacionar a ata e o Focus" in result
+
+
+def test_system_prompt_places_contract_before_profile():
+    """Keep the response contract and citation rules ahead of profile style."""
+    prompt = load_system_prompt("slm")
+    assert prompt.startswith("Você é o Lastro.ai")
+    assert "Nunca escreva marcadores de citação (como [E1])" in prompt
+    assert prompt.index("Exemplo de formato:") < prompt.index(
+        "Explique os termos técnicos"
+    )
+
+
+def test_task_prompts_load_and_validate_parameters():
+    """Format packaged Copom task prompts and reject missing tasks or keys."""
+    summary = load_task_prompt("copom_summary", meeting=282)
+    assert "282ª reunião do Copom" in summary
+    assert "claims" in summary
+
+    coverage = load_task_prompt("copom_macro_with_focus")
+    macro = load_task_prompt(
+        "copom_macro_analysis", meeting=282, coverage=coverage
+    )
+    assert "282ª reunião do Copom" in macro
+    assert "inclua na lista evidence ao menos um ID da ata" in macro
+    assert "Cite a página da ata" not in macro
+
+    with pytest.raises(ValueError, match="tarefa"):
+        load_task_prompt("unknown_task")
+    with pytest.raises(ValueError, match="formatar"):
+        load_task_prompt("copom_summary", wrong_key=282)
