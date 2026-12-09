@@ -23,6 +23,7 @@ dependencies = [
     "chainlit",
     "streamlit",
     "pandas",
+    "pyarrow",
     "altair",
     "filelock",
     "groq",
@@ -78,7 +79,7 @@ build-backend = "setuptools.build_meta"
 find = { where = ["src"], include = ["lastro_ai*"] }
 
 [tool.setuptools.package-data]
-lastro_ai = ["prompts/*.toml"]
+lastro_ai = ["prompts/*.toml", "lexicons/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
