@@ -36,7 +36,7 @@ from lastro_ai.core.focus import (
 )
 from lastro_ai.core.ingestion import archive_document
 from lastro_ai.core.pipeline import IngestionPipeline
-from lastro_ai.core.prompts import load_system_prompt
+from lastro_ai.core.prompts import load_system_prompt, load_task_prompt
 from lastro_ai.core.rates import history_path, read_history, refresh_history
 
 
@@ -243,16 +243,11 @@ def dashboard_summary(corpus_path: str, meeting: int) -> str:
     agent = LastroAgent(
         lambda _question, resolved: Retrieval(resolved, evidence),
         _create_generator(reasoning=False),
-        validate_prompt(),
+        load_system_prompt("std"),
         Scope(kinds=("ata_copom",), meetings=(meeting,)),
     )
     return agent.answer(
-        f"Resuma a ata da {meeting}ª reunião do Copom em até cinco pontos "
-        "curtos. Cubra a decisão e sua justificativa, inflação e "
-        "expectativas, atividade econômica, balanço de riscos e orientação "
-        "para os próximos passos, quando constarem dos trechos. Distinga "
-        "indicadores já observados, projeções do Copom e expectativas do "
-        "Focus. Preserve a relação temporal descrita em cada trecho."
+        load_task_prompt("copom_summary", meeting=meeting)
     ).markdown()
 
 
@@ -333,38 +328,23 @@ def dashboard_macro_analysis(
         focus, minutes[0].reference_date, first_id=len(minutes) + 1
     )
     evidence = minutes + expectations
-    coverage = (
-        "Dedique um parágrafo a relacionar o cenário da ata com uma mediana "
-        "ou revisão relevante da coleta do Focus anterior à decisão. Nomeie "
-        "o indicador e o ano projetado. Cite a página da ata e a evidência "
-        "da pesquisa para cada ano mencionado nesse parágrafo."
+    coverage = load_task_prompt(
+        "copom_macro_with_focus"
         if expectations
-        else "As evidências cobrem a ata. Use as expectativas mencionadas "
-        "pelo Copom apenas quando o texto as registrar."
+        else "copom_macro_without_focus"
     )
     agent = LastroAgent(
         lambda _question, resolved: Retrieval(resolved, evidence),
         _create_generator(reasoning=False),
-        validate_prompt(),
+        load_system_prompt("std"),
         Scope(kinds=("ata_copom",), meetings=(meeting,)),
     )
     answer = agent.answer(
-        f"Faça uma análise macroeconômica integrada da {meeting}ª reunião do "
-        "Copom. Escreva até cinco parágrafos curtos. Abra com a decisão e a "
-        "leitura central do cenário. Relacione inflação e expectativas com "
-        "atividade e emprego. Explique os riscos, a sinalização de juros e o "
-        "papel do fiscal, do câmbio e do exterior quando houver evidência. "
-        "Identifique o que o Comitê observou ou projetou e o que o mercado "
-        "esperava. Use as revisões do Focus quando ajudarem a explicar a "
-        "direção das expectativas. Compare o mesmo indicador, unidade e ano. "
-        "Use revisão para mudanças da mesma série entre coletas. Descreva "
-        "divergências entre projeções do Copom e do mercado como diferenças "
-        "entre fontes. Preserve o período e a direção de cada observação. "
-        "Trate relações inferidas como interpretações e preserve a "
-        "atribuição de mecanismos ao Copom. Cite a evidência específica "
-        "de cada afirmação do parágrafo. Limite-se às evidências e evite "
-        "previsões próprias de juros ou câmbio e recomendações de alocação. "
-        + coverage
+        load_task_prompt(
+            "copom_macro_analysis",
+            meeting=meeting,
+            coverage=coverage,
+        )
     )
     if (
         answer.status == "ok"
