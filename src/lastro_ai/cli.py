@@ -104,6 +104,20 @@ class LastroCLI:
             f"Histórico oficial atualizado. Reuniões com meta Selic: {count}."
         )
 
+    def refresh_focus(
+        self,
+        start_year: int = Cfg.COPOM_MINUTES_DEFAULT_START_YEAR,
+        end_year: int | None = None,
+    ) -> None:
+        """Publish annual expectations from the official Focus survey.
+
+        Args:
+            start_year: First year of collection to include.
+            end_year: Last year, defaulting to the current year.
+        """
+        count = bootstrap.update_focus(start_year, end_year)
+        print(f"Histórico Focus atualizado. Observações publicadas: {count}.")
+
     def rebuild_database(self) -> None:
         """Rebuild the published corpus from known and archived editions."""
         sources = known_sources(Cfg.RAW_DATA_DIR)
