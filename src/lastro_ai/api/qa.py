@@ -44,13 +44,13 @@ class Scope:
 
 @dataclass(frozen=True)
 class Evidence:
-    """A retrieved passage bound to a specific official PDF page."""
+    """Evidence bound to an official dataset or a specific PDF page."""
 
     identifier: str
     document_id: str
     reference_date: str
     url: str
-    page: int
+    page: int | None
     text: str
 
 
