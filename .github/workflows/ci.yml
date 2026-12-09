@@ -22,4 +22,18 @@ jobs:
       - run: uv build --wheel
       - name: Conferir recursos do wheel
         run: |
-          uv run python -c "from pathlib import Path; from zipfile import ZipFile; names = ZipFile(next(Path('dist').glob('*.whl'))).namelist(); assert {'lastro_ai/prompts/agent.toml', 'lastro_ai/prompts/evaluation.toml'} <= set(names); assert any(n.endswith('/entry_points.txt') for n in names)"
+          uv run python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          wheel_path = next(Path("dist").glob("*.whl"))
+          with ZipFile(wheel_path) as wheel:
+              names = set(wheel.namelist())
+          required = {
+              "lastro_ai/prompts/agent.toml",
+              "lastro_ai/prompts/evaluation.toml",
+              "lastro_ai/lexicons/copom.toml",
+          }
+          assert required <= names, required - names
+          assert any(name.endswith("/entry_points.txt") for name in names)
+          PY
