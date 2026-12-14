@@ -11,6 +11,8 @@ from typing import Any
 
 from langchain_core.documents import Document
 
+from lastro_ai.api.copom import LexicalTone
+
 _LEXICON_FILE = "copom.toml"
 _NEGATION_PREFIX = (
     r"(?:sem|ausência de|não há|não houve|não se observam?) "
@@ -150,6 +152,7 @@ def _compile_guidance(
         "easing",
         "tightening",
         "conditional_tightening",
+        "hold",
         "repeat_adjustment",
         "open",
     }
@@ -362,11 +365,15 @@ def _direction_for_next_steps(
     tightening = evidence.get("tightening")
     conditional = evidence.get("conditional_tightening")
     if easing and (opposing := tightening or conditional):
-        return "Sinais em direções distintas", [easing, opposing]
+        return "Sinais em direções distintas", list(
+            dict.fromkeys((easing, opposing))
+        )
     if easing:
         return "Sinal de corte", [easing]
     if tightening:
         return "Sinal de alta", [tightening]
+    if hold := evidence.get("hold"):
+        return "Sinal de pausa nas altas", [hold]
     if conditional:
         return "Possibilidade de alta", [conditional]
     if evidence.get("open"):
@@ -510,6 +517,62 @@ def _vocabulary(
     return dict(counts)
 
 
+def _tone_label(score: float, threshold: float) -> str:
+    """Classify a score using the configured neutral interval.
+
+    Args:
+        score: Normalized directional score.
+        threshold: Absolute score at which a direction is assigned.
+
+    Returns:
+        Hawkish, dovish or neutral classification.
+    """
+    if score >= threshold:
+        return "hawkish"
+    if score <= -threshold:
+        return "dovish"
+    return "neutro"
+
+
+def _lexical_tone(
+    counts: dict[str, int], lexicon: CopomLexicon
+) -> LexicalTone:
+    """Calculate the weighted score from monitored expressions.
+
+    Args:
+        counts: Occurrences per expression after excluding direct negations.
+        lexicon: Published weights and neutrality threshold.
+
+    Returns:
+        Weighted evidence and its classification on the scale from -1 to +1.
+    """
+    hawkish = sum(
+        counts.get(term, 0) * weight
+        for term, weight in lexicon.hawkish.items()
+    )
+    dovish = sum(
+        counts.get(term, 0) * weight for term, weight in lexicon.dovish.items()
+    )
+    score = (hawkish - dovish) / max(hawkish + dovish, 1)
+    return LexicalTone(
+        hawkish, dovish, score, _tone_label(score, lexicon.neutral_threshold)
+    )
+
+
+def score_statement(text: str, lexicon: CopomLexicon) -> LexicalTone:
+    """Score the normalized prose of one official communiqué.
+
+    Args:
+        text: Published body of the statement, excluding tables and markup.
+        lexicon: Weights and thresholds shared with the minutes.
+
+    Returns:
+        Lexical tone using the same formula as the minutes' lexical score.
+    """
+    counts = _vocabulary(text, _directional_pattern(lexicon), ())
+    return _lexical_tone(counts, lexicon)
+
+
 def build_copom_analyses(
     pages: list[Document],
     rates: list[dict[str, Any]],
@@ -537,6 +600,11 @@ def build_copom_analyses(
     history = {
         row["meeting_number"]: Decimal(str(row["selic"])) for row in rates
     }
+    publications = {
+        (row["meeting_number"], row["reference_date"]): row["publication_date"]
+        for row in rates
+        if row.get("publication_date") and row.get("reference_date")
+    }
     analyses = []
     for meeting, selected in sorted(grouped.items()):
         ordered = [selected[key] for key in sorted(selected)]
@@ -554,22 +622,7 @@ def build_copom_analyses(
         found = _DECISION.findall(text)
         document_rate = float(found[-1].replace(",", ".")) if found else None
         vocabulary = _vocabulary(text, directional, lexicon.neutral)
-        hawkish = sum(
-            count * lexicon.hawkish.get(term, 0)
-            for term, count in vocabulary.items()
-        )
-        dovish = sum(
-            count * lexicon.dovish.get(term, 0)
-            for term, count in vocabulary.items()
-        )
-        score = (hawkish - dovish) / max(hawkish + dovish, 1)
-        label = (
-            "hawkish"
-            if score >= lexicon.neutral_threshold
-            else (
-                "dovish" if score <= -lexicon.neutral_threshold else "neutro"
-            )
-        )
+        lexical = _lexical_tone(vocabulary, lexicon)
         reading_ready = all(
             copom_page_has_reading_order(page) for page in ordered
         )
@@ -581,10 +634,20 @@ def build_copom_analyses(
             change,
             lexicon.guidance_patterns,
         )
+        threshold = lexicon.neutral_threshold
+        score = lexical.score
+        if guidance_label == "Sinal de corte":
+            score = min(score, -threshold)
+        elif guidance_label in ("Sinal de alta", "Possibilidade de alta"):
+            score = max(score, threshold)
         analyses.append(
             {
                 "meeting_number": meeting,
                 "reference_date": meta["reference_date"],
+                "publication_date": (
+                    publications.get((meeting, meta["reference_date"]))
+                    or meta.get("publication_date")
+                ),
                 "source": meta["source"],
                 "pages": len(ordered),
                 "selic": float(rate) if rate is not None else None,
@@ -592,11 +655,12 @@ def build_copom_analyses(
                 "selic_change": float(change) if change is not None else None,
                 "decision": _decision_from_change(change),
                 "sentiment_score": round(score, 3),
-                "sentiment_label": label,
+                "lexical_sentiment_score": round(lexical.score, 3),
+                "sentiment_label": _tone_label(score, threshold),
                 "guidance_label": guidance_label,
                 "guidance_excerpts": guidance_excerpts,
-                "hawkish_hits": hawkish,
-                "dovish_hits": dovish,
+                "hawkish_hits": lexical.hawkish,
+                "dovish_hits": lexical.dovish,
                 "forward_guidance": _matching_sentences(text, GUIDANCE),
                 "risk_balance": _matching_sentences(
                     text, ("balanço de riscos",)
