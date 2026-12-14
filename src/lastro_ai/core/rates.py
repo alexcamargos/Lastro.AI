@@ -6,10 +6,11 @@ import os
 from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 import requests
 from filelock import FileLock
+from loguru import logger
 
 from lastro_ai import config as Cfg
 
@@ -20,6 +21,7 @@ class _RateRow(TypedDict):
     meeting_number: int
     reference_date: str
     selic: float
+    publication_date: NotRequired[str]
 
 
 def history_path(root: Path) -> Path | None:
@@ -77,6 +79,67 @@ def read_history(path: Path) -> list[dict]:
     return json.loads(data)
 
 
+def _archive_response(root: Path, url: str, contents: bytes) -> None:
+    """Record the original payload without rewriting existing receipts.
+
+    Args:
+        root: Raw archive for the source.
+        url: Official source of the payload.
+        contents: Unmodified response body.
+    """
+    digest = hashlib.sha256(contents).hexdigest()
+    archive = root / digest
+    archive.mkdir(parents=True, exist_ok=True)
+    response = archive / "response.json"
+    receipt = archive / "source.json"
+    with FileLock(archive / ".archive.lock"):
+        if not response.exists():
+            _publish_file(response, contents)
+        if not receipt.exists():
+            metadata = {
+                "url": url,
+                "sha256": digest,
+                "collected_at": datetime.now(UTC).isoformat(),
+            }
+            _publish_file(receipt, json.dumps(metadata).encode("utf-8"))
+
+
+def _minutes_dates(raw: Path) -> dict[tuple[int, str], str]:
+    """Read official dates of publication by meeting number and decision date.
+
+    Args:
+        raw: Raw data root.
+
+    Returns:
+        Verified publication dates for the available minutes.
+
+    Raises:
+        ValueError: The catalog contains no usable publication dates.
+    """
+    url = Cfg.COPOM_MINUTES_DATES_URL
+    with requests.get(url, timeout=Cfg.DOWNLOAD_TIMEOUT) as response:
+        response.raise_for_status()
+        contents = response.content
+    _archive_response(raw / "bcb" / "copom" / "atas", url, contents)
+    payload = json.loads(contents)
+    records = payload.get("conteudo") if isinstance(payload, dict) else None
+    dates = {}
+    for item in records if isinstance(records, list) else []:
+        number = item.get("nroReuniao")
+        reference = item.get("dataReferencia")
+        publication = item.get("dataPublicacao")
+        if number and reference and publication:
+            decision = date.fromisoformat(reference[:10])
+            published = date.fromisoformat(publication[:10])
+            if published >= decision:
+                dates[(int(number), decision.isoformat())] = (
+                    published.isoformat()
+                )
+    if not dates:
+        raise ValueError("Catálogo do Copom sem datas de publicação.")
+    return dates
+
+
 def refresh_history(raw: Path, interim: Path, processed: Path) -> int:
     """Persist the official payload and publish its normalized history.
 
@@ -120,20 +183,27 @@ def refresh_history(raw: Path, interim: Path, processed: Path) -> int:
             history[number] = row
     if not history:
         raise ValueError("Histórico oficial da Selic vazio.")
-    digest = hashlib.sha256(contents).hexdigest()
-    raw_file = raw / "bcb" / "selic" / digest / "response.json"
-    receipt = raw_file.with_name("source.json")
-    raw_file.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(raw_file.parent / ".archive.lock"):
-        if not raw_file.exists():
-            _publish_file(raw_file, contents)
-        if not receipt.exists():
-            metadata = {
-                "url": Cfg.COPOM_RATE_HISTORY_URL,
-                "sha256": digest,
-                "collected_at": datetime.now(UTC).isoformat(),
-            }
-            _publish_file(receipt, json.dumps(metadata).encode("utf-8"))
+    _archive_response(
+        raw / "bcb" / "selic", Cfg.COPOM_RATE_HISTORY_URL, contents
+    )
+    try:
+        publications = _minutes_dates(raw)
+    except (OSError, requests.RequestException, ValueError) as error:
+        logger.warning(
+            "Falha ao atualizar as datas das atas do Copom: {}", error
+        )
+        current = history_path(processed)
+        previous = read_history(current) if current else []
+        publications = {
+            (row["meeting_number"], row["reference_date"]): row[
+                "publication_date"
+            ]
+            for row in previous
+            if "publication_date" in row
+        }
+    for number, entry in history.items():
+        if publication := publications.get((number, entry["reference_date"])):
+            entry["publication_date"] = publication
     normalized = json.dumps([history[key] for key in sorted(history)]).encode()
     version = hashlib.sha256(normalized).hexdigest()
     _publish_file(interim / "bcb" / "selic" / f"{version}.json", normalized)
