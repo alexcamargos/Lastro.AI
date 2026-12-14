@@ -3,6 +3,7 @@
 import subprocess
 import sys
 from pathlib import Path
+from threading import Event, Thread
 
 import fire
 
@@ -104,12 +105,24 @@ class LastroCLI:
             f"Histórico oficial atualizado. Reuniões com meta Selic: {count}."
         )
 
+    def refresh_copom(self) -> None:
+        """Collect the official Copom agenda, communiqué and minutes.
+
+        Raises:
+            RuntimeError: One or more official sources could not be refreshed.
+        """
+        if not bootstrap.update_copom():
+            raise RuntimeError(
+                "A atualização das fontes do Copom foi parcial."
+            )
+        print("Calendário e publicações do Copom atualizados.")
+
     def refresh_focus(
         self,
         start_year: int = Cfg.COPOM_MINUTES_DEFAULT_START_YEAR,
         end_year: int | None = None,
     ) -> None:
-        """Publish annual expectations from the official Focus survey.
+        """Publish official annual projections and Selic medians by meeting.
 
         Args:
             start_year: First year of collection to include.
@@ -176,45 +189,40 @@ class LastroCLI:
         """
         evaluate_retrieval(bootstrap.retriever().retrieve, num_samples)
 
-    def web(self, watch: bool = False) -> None:
-        """Start the local Chainlit application.
+    def web(self, watch: bool = False, port: int = 8501) -> None:
+        """Start the local dashboard and its document chat.
 
         Args:
             watch: Enable development reloads.
+            port: Local HTTP port.
         """
-        bootstrap.validate_prompt()
-        command = [
-            sys.executable,
-            "-m",
-            "chainlit",
-            "run",
-            str(Cfg.WEB_APP_PATH),
-            "--host",
-            "127.0.0.1",
-        ]
-        if watch:
-            command.append("-w")
-        subprocess.run(command, check=True)
+        stop = Event()
+        Thread(target=bootstrap.poll_copom, args=(stop,), daemon=True).start()
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "streamlit",
+                    "run",
+                    str(Cfg.STREAMLIT_APP_PATH),
+                    "--server.headless=true",
+                    "--server.address=127.0.0.1",
+                    f"--server.port={port}",
+                    f"--server.runOnSave={str(watch).lower()}",
+                ],
+                check=True,
+            )
+        finally:
+            stop.set()
 
     def streamlit(self, port: int = 8501) -> None:
-        """Start the local Copom dashboard.
+        """Start the integrated dashboard through the existing alias.
 
         Args:
             port: Local HTTP port.
         """
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "streamlit",
-                "run",
-                str(Cfg.STREAMLIT_APP_PATH),
-                "--server.headless=true",
-                "--server.address=127.0.0.1",
-                f"--server.port={port}",
-            ],
-            check=True,
-        )
+        self.web(port=port)
 
 
 def main() -> None:
