@@ -1,9 +1,13 @@
 """Temporal retrieval and evidence regression tests."""
 
+from pathlib import Path
+
 from langchain_core.documents import Document
 
+from lastro_ai import bootstrap
 from lastro_ai.agent import core
 from lastro_ai.agent.tools import retrieval
+from lastro_ai.api.qa import Scope
 
 
 def _minutes(number: int, edition: str) -> Document:
@@ -93,6 +97,54 @@ def test_follow_up_reuses_resolved_meeting(mocker):
     assert snapshot.search.call_args.kwargs["document_ids"] == {"copom-269"}
     assert agent.answer("E qual foi a justificativa dessa ata?").status == "ok"
     assert snapshot.search.call_args.kwargs["document_ids"] == {"copom-269"}
+
+
+def test_dashboard_question_uses_pinned_meeting_and_respects_explicit_scope(
+    mocker,
+):
+    """Use the dashboard generation and keep source links across recortes.
+
+    Args:
+        mocker: Snapshot, reranker and provider doubles.
+    """
+    meeting = _minutes(269, "2025-03-19")
+    report = Document(
+        page_content="Projeções do relatório",
+        metadata={
+            "document_type": "rpm",
+            "document_id": "rpm-2025-06",
+            "chunk_id": "rpm-6",
+            "reference_date": "2025-06",
+            "source": "https://www.bcb.gov.br/relatorio.pdf",
+            "page": 6,
+        },
+    )
+    corpus = mocker.patch.object(bootstrap, "corpus").return_value
+    snapshot = corpus.snapshot.return_value
+    snapshot.documents = [meeting, report]
+    snapshot.search.side_effect = [[meeting], [report], [report]]
+    mocker.patch.object(bootstrap, "_rank", return_value=[1.0])
+    mocker.patch.object(
+        bootstrap,
+        "_create_generator",
+        return_value=lambda messages: (
+            '{"claims":[{"text":"Registro do BCB.","evidence":["E1"]}]}'
+        ),
+    )
+    previous = Scope()
+    for question, document_id, page in [
+        ("Qual foi a decisão?", "copom-269", 4),
+        ("O que diz o RPM de junho de 2025?", "rpm-2025-06", 6),
+        ("E quais foram os riscos?", "rpm-2025-06", 6),
+    ]:
+        answer, previous = bootstrap.dashboard_question(
+            question, "ollama", previous, 269, "generation"
+        )
+        assert snapshot.search.call_args.kwargs["document_ids"] == {
+            document_id
+        }
+        assert f"#page={page}" in answer
+        corpus.snapshot.assert_called_with(Path("generation"))
 
 
 def test_comparison_checks_each_edition_before_search(mocker):
