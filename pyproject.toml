@@ -20,7 +20,6 @@ dependencies = [
     "langchain-ollama>=1.0.1",
     "langchain-groq",
     "python-dotenv",
-    "chainlit",
     "streamlit",
     "pandas",
     "pyarrow",
@@ -29,6 +28,7 @@ dependencies = [
     "groq",
     "httpx",
     "ollama",
+    "reportlab>=4.5,<5",
 ]
 license = "MIT"
 license-files = ["LICENSE"]
@@ -102,7 +102,6 @@ warn_unused_ignores = true
 [[tool.mypy.overrides]]
 module = [
     "altair.*",
-    "chainlit.*",
     "dotenv.*",
     "faiss.*",
     "filelock.*",
@@ -115,6 +114,7 @@ module = [
     "loguru.*",
     "ollama.*",
     "pdfplumber.*",
+    "reportlab.*",
     "sentence_transformers.*",
     "streamlit.*",
 ]
@@ -126,6 +126,5 @@ impl = ["lastro_ai.agent", "lastro_ai.core", "lastro_ai.web"]
 composition = [
     "lastro_ai.bootstrap",
     "lastro_ai.cli",
-    "lastro_ai.web.app",
     "lastro_ai.web.streamlit_app",
 ]
