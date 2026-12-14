@@ -1,17 +1,36 @@
 """Regression tests for Streamlit's generation-aware cache."""
 
 import json
+from datetime import date
 
 import pandas as pd
 import pytest
+from httpx import HTTPError
 from langchain_core.documents import Document
+from pytest_mock import MockerFixture
 from streamlit.testing.v1 import AppTest
 
 from lastro_ai import bootstrap
 from lastro_ai import config as Cfg
 from lastro_ai.agent.tools.retrieval import resolve_scope
-from lastro_ai.core.copom_analytics import build_copom_analyses
+from lastro_ai.api.copom import Meeting
+from lastro_ai.api.qa import Scope
+from lastro_ai.core.copom_analytics import (
+    build_copom_analyses,
+    copom_lexicon_source,
+    vocabulary_summary,
+)
 from lastro_ai.core.prompts import load_system_prompt, load_task_prompt
+
+
+@pytest.fixture(autouse=True)
+def _without_local_catalog(mocker: MockerFixture) -> None:
+    """Keep indexed-dashboard tests independent of the local BCB catalog.
+
+    Args:
+        mocker: Replacement for the independent catalog reader.
+    """
+    mocker.patch.object(bootstrap, "dashboard_meetings", return_value=())
 
 
 def test_dashboard_refresh_and_publication_are_visible(mocker):
@@ -45,6 +64,209 @@ def test_dashboard_refresh_and_publication_are_visible(mocker):
     ]
 
 
+def test_tone_tabs_remain_accessible_before_minutes_are_indexed(
+    mocker: MockerFixture,
+) -> None:
+    """Show historical tone while awaiting minutes for the active meeting.
+
+    Args:
+        mocker: Replacements for the official catalog and published corpus.
+    """
+    page = Document(
+        page_content="O Copom destacou a persistência da inflação.",
+        metadata={
+            "document_type": "ata_copom",
+            "meeting_number": 282,
+            "page": 1,
+            "reference_date": "2026-11-04",
+            "source": "https://www.bcb.gov.br/282.pdf",
+        },
+    )
+    rows = build_copom_analyses([page], [])
+    mocker.patch.object(
+        bootstrap,
+        "dashboard_meetings",
+        return_value=(Meeting("2026-11-04", 282), Meeting("2026-12-09", 283)),
+    )
+    mocker.patch.object(
+        bootstrap, "dashboard_versions", return_value=("tone", "", b"v1")
+    )
+    mocker.patch.object(
+        bootstrap,
+        "dashboard_data",
+        return_value=(rows, vocabulary_summary(rows), []),
+    )
+    mocker.patch.object(
+        bootstrap, "dashboard_focus_version", return_value="empty-for-tone"
+    )
+    mocker.patch.object(
+        bootstrap, "dashboard_focus", return_value=pd.DataFrame()
+    )
+    mocker.patch.object(
+        bootstrap, "dashboard_meeting_rate", return_value=(None, None)
+    )
+
+    app = AppTest.from_file(str(Cfg.STREAMLIT_APP_PATH), default_timeout=25)
+    app.query_params["reuniao"] = ["283"]
+    app.run()
+
+    assert not app.exception
+    tabs = {tab.label: tab for tab in app.tabs}
+    assert "Focus" in tabs
+    assert tabs["Histórico"].get("vega_lite_chart")
+    assert tabs["Vocabulário"].table
+    assert "O escore da ata fica disponível" in tabs["Linguagem"].info[0].value
+    assert not tabs["Linguagem"].metric
+
+    app.selectbox(key="reuniao").select(282).run()
+
+    assert not app.exception
+    tabs = {tab.label: tab for tab in app.tabs}
+    assert [metric.label for metric in tabs["Linguagem"].metric] == [
+        "Escore lexical",
+        "Peso hawkish",
+        "Peso dovish",
+    ]
+
+
+def test_vocabulary_compares_directional_terms_on_a_shared_scale(
+    mocker: MockerFixture,
+) -> None:
+    """Recompute the term rankings for the selected dates and count.
+
+    Args:
+        mocker: Replacements for calendar and published dashboard data.
+    """
+    long_term = "política monetária restritiva por período prolongado"
+    samples = [
+        (266, "2024-11-06", {"aperto monetário": 120}),
+        (
+            279,
+            "2026-04-29",
+            {"risco de baixa": 20, long_term: 15, "inflação": 18},
+        ),
+        (281, "2026-07-29", {long_term: 20, "inflação": 13}),
+        (282, "2026-11-04", {"risco de alta": 50, "inflação": 10}),
+    ]
+    rows = build_copom_analyses(
+        [
+            Document(
+                page_content="".join(
+                    f"{term}. " * n for term, n in counts.items()
+                ),
+                metadata={
+                    "document_type": "ata_copom",
+                    "meeting_number": number,
+                    "page": 1,
+                    "reference_date": reference,
+                    "source": f"https://www.bcb.gov.br/{number}.pdf",
+                },
+            )
+            for number, reference, counts in samples
+        ],
+        [],
+    )
+    mocker.patch.object(
+        bootstrap,
+        "dashboard_versions",
+        return_value=("vocabulary", "", copom_lexicon_source()),
+    )
+    mocker.patch.object(
+        bootstrap,
+        "dashboard_data",
+        return_value=(rows, vocabulary_summary(rows), []),
+    )
+    mocker.patch.object(bootstrap, "dashboard_focus_version", return_value="")
+    mocker.patch.object(
+        bootstrap, "dashboard_meeting_rate", return_value=(None, None)
+    )
+
+    app = AppTest.from_file(str(Cfg.STREAMLIT_APP_PATH), default_timeout=25)
+    app.run()
+
+    assert not app.exception
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    hawkish, dovish = [
+        json.loads(chart.proto.spec) for chart in tab.get("vega_lite_chart")
+    ]
+    hawkish_axis = hawkish["layer"][0]["encoding"]
+    assert hawkish_axis["y"]["sort"] == [long_term, "risco de alta"]
+    assert hawkish_axis["x"]["field"] == "atas"
+    assert hawkish_axis["x"]["scale"]["domain"] == [0, 2]
+    assert hawkish["layer"][2]["encoding"]["x"] == hawkish_axis["x"]
+    assert dovish["layer"][0]["encoding"]["x"]["scale"]["domain"] == [0, 2]
+
+    tab.toggle(key="show_neutral_vocabulary").set_value(True).run()
+
+    assert not app.exception
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    neutral = json.loads(tab.get("vega_lite_chart")[2].proto.spec)
+    assert neutral["layer"][0]["encoding"]["x"]["scale"]["domain"] == [0, 3]
+
+    tab.radio(key="vocabulary_metric").set_value("ocorrencias").run()
+
+    assert not app.exception
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    hawkish = json.loads(tab.get("vega_lite_chart")[0].proto.spec)
+    hawkish_axis = hawkish["layer"][0]["encoding"]
+    assert hawkish_axis["x"]["field"] == "ocorrencias"
+    assert hawkish_axis["y"]["sort"] == ["risco de alta", long_term]
+    assert hawkish["layer"][2]["encoding"]["x"] == hawkish_axis["x"]
+
+    app.selectbox(key="vocabulary_period").select("Todo o acervo").run()
+
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    hawkish = json.loads(tab.get("vega_lite_chart")[0].proto.spec)
+    assert (
+        hawkish["layer"][0]["encoding"]["y"]["sort"][0] == "aperto monetário"
+    )
+
+    app.selectbox(key="vocabulary_period").select("Personalizado").run()
+    app.date_input(key="vocabulary_dates").set_value(
+        (date(2026, 4, 29), date(2026, 7, 29))
+    ).run()
+
+    assert not app.exception
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    hawkish, dovish, neutral = [
+        json.loads(chart.proto.spec) for chart in tab.get("vega_lite_chart")
+    ]
+    assert hawkish["layer"][0]["encoding"]["x"]["scale"]["domain"] == [0, 35]
+    assert dovish["layer"][0]["encoding"]["y"]["sort"] == ["risco de baixa"]
+    assert neutral["layer"][0]["encoding"]["x"]["scale"]["domain"] == [0, 35]
+    assert "2 atas no período" in tab.caption[0].value
+
+    app.date_input(key="vocabulary_dates").set_value(
+        (date(2026, 5, 1), date(2026, 5, 31))
+    ).run()
+
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    assert "Não há atas analisadas no período" in tab.info[0].value
+    assert not tab.get("vega_lite_chart")
+
+    app.selectbox(key="vocabulary_period").select("Comparar semestres").run()
+
+    assert not app.exception
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    assert len(tab.get("vega_lite_chart")) == 2
+    comparison = tab.dataframe[0].value.set_index("Termo")
+    assert comparison.loc[long_term, "Variação (p.p.)"] == -50
+    assert comparison.loc["risco de alta", "6 meses anteriores"] == 0
+    assert comparison.loc["risco de alta", "Variação (p.p.)"] == 50
+    assert comparison.loc["risco de baixa", "Últimos 6 meses"] == 0
+    assert comparison.loc["risco de baixa", "Variação (p.p.)"] == -100
+    assert "aperto monetário" not in comparison.index
+
+    app.radio(key="vocabulary_comparison_metric").set_value(
+        "ocorrencias"
+    ).run()
+
+    assert not app.exception
+    tab = next(tab for tab in app.tabs if tab.label == "Vocabulário")
+    comparison = tab.dataframe[0].value.set_index("Termo")
+    assert comparison.loc[long_term, "Variação (por ata)"] == -5
+
+
 def test_dashboard_scopes_questions_and_focus_to_selected_meeting(mocker):
     """Use the same meeting in excerpts, questions and the Focus cutoff.
 
@@ -64,7 +286,17 @@ def test_dashboard_scopes_questions_and_focus_to_selected_meeting(mocker):
         )
         for meeting, date in [(281, "2026-09-16"), (282, "2026-11-04")]
     ]
-    rows = build_copom_analyses(pages, [])
+    rows = build_copom_analyses(
+        pages,
+        [
+            {
+                "meeting_number": 282,
+                "reference_date": "2026-11-04",
+                "publication_date": "2026-11-10",
+                "selic": 15.0,
+            },
+        ],
+    )
     mocker.patch.object(
         bootstrap,
         "dashboard_versions",
@@ -77,17 +309,24 @@ def test_dashboard_scopes_questions_and_focus_to_selected_meeting(mocker):
         bootstrap, "dashboard_focus_version", return_value="a"
     )
     focus = pd.DataFrame(
-        {
-            "indicator": ["IPCA"] * 4,
-            "observation": [
-                "2026-09-15",
-                "2026-10-06",
-                "2026-11-03",
-                "2026-11-04",
-            ],
-            "target_year": [2026] * 4,
-            "median": [4.0, 4.2, 4.5, 5.0],
-        }
+        [
+            ("IPCA", "2026-09-15", 2026, None, 4.0),
+            ("IPCA", "2026-10-06", 2026, None, 4.2),
+            ("IPCA", "2026-11-03", 2026, None, 4.5),
+            ("IPCA", "2026-11-04", 2026, None, 5.0),
+            ("IPCA", "2026-11-12", 2026, None, 4.4),
+            ("Selic", "2026-11-03", None, "R7/2026", 14.75),
+            ("Selic", "2026-11-04", None, "R7/2026", 14.75),
+            ("Selic", "2026-11-03", None, "R8/2026", 14.50),
+            ("Selic", "2026-11-11", None, "R8/2026", 14.75),
+        ],
+        columns=[
+            "indicator",
+            "observation",
+            "target_year",
+            "target_meeting",
+            "median",
+        ],
     )
     mocker.patch.object(bootstrap, "dashboard_focus", return_value=focus)
     summary = mocker.patch.object(
@@ -102,17 +341,41 @@ def test_dashboard_scopes_questions_and_focus_to_selected_meeting(mocker):
     app = AppTest.from_file(str(Cfg.STREAMLIT_APP_PATH), default_timeout=25)
     app.run()
     assert not app.exception
-    assert resolve_scope(app.code[0].value).meetings == (282,)
+    assert rows[1]["questions"][0] in [item.value for item in app.markdown]
     assert any("282.pdf#page=5" in item.value for item in app.markdown)
-    table = app.tabs[1].table[0].value
+    table = app.tabs[1].table[-1].value
     assert table.iloc[0]["Mediana"] == "4,50%"
     assert table.iloc[0]["Revisão (4 sem.)"] == "+0,30 p.p."
+    expectations, annual = app.tabs[1].dataframe
+    assert expectations.value.iloc[1]["+1 semana"] == (
+        "14,75 % a.a. · 11/11 (+0,25 p.p.)"
+    )
+    assert annual.value.iloc[0]["Δ +2 semanas"] == "-0,10 p.p."
+    assert annual.value.iloc[0]["+1 semana"] == "—"
+    metrics = {metric.label: metric.value for metric in app.tabs[1].metric}
+    assert metrics["Acima da mediana"] == "+0,25 p.p."
+    assert any(
+        "ata divulgada em 10/11/2026" in item.value
+        for item in app.tabs[1].caption
+    )
     summary.assert_not_called()
     macro.assert_not_called()
 
     app.selectbox[1].select("Comparação com a reunião anterior").run()
-    comparison = resolve_scope(app.code[0].value)
+    ask = mocker.patch.object(
+        bootstrap,
+        "dashboard_question",
+        return_value=("[Ata](https://www.bcb.gov.br/282.pdf#page=5)", Scope()),
+    )
+    app.button(key="open_copom_question").click().run()
+    prefilled = app.chat_input[0].proto.value
+    comparison = resolve_scope(prefilled)
     assert [part.meetings for part in comparison.parts] == [(282,), (281,)]
+    ask.assert_not_called()
+    app.chat_input[0].set_value(prefilled).run()
+    assert ask.call_args.args[2:] == (Scope(), 282, "meetings")
+    assert "282.pdf#page=5" in app.chat_message[1].markdown[0].value
+
     app.button(key="generate_copom_summary").click().run()
     summary.assert_called_once_with("meetings", 282)
 
@@ -130,11 +393,15 @@ def test_dashboard_scopes_questions_and_focus_to_selected_meeting(mocker):
     )
     macro.assert_called_once()
 
-    app.selectbox[0].select(281).run()
+    app.selectbox(key="reuniao").select(281).run()
     assert not app.exception
-    assert resolve_scope(app.code[0].value).meetings == (281,)
-    assert "Comparação com a reunião anterior" not in app.selectbox[1].options
-    assert app.tabs[1].table[0].value.iloc[0]["Mediana"] == "4,00%"
+    assert rows[0]["questions"][0] in [item.value for item in app.markdown]
+    assert "Comparação com a reunião anterior" not in next(
+        widget.options
+        for widget in app.selectbox
+        if widget.label == "Tema da pergunta"
+    )
+    assert app.tabs[1].table[-1].value.iloc[0]["Mediana"] == "4,00%"
     assert all(
         "Síntese da 282ª reunião" not in item.value for item in app.markdown
     )
@@ -144,6 +411,60 @@ def test_dashboard_scopes_questions_and_focus_to_selected_meeting(mocker):
     linked.run()
     assert not linked.exception
     assert linked.selectbox[0].value == 281
+
+
+def test_document_chat_is_lazy_and_keeps_state_in_its_browser_session(mocker):
+    """Ask about reports even without minutes and keep successful turns.
+
+    Args:
+        mocker: Patches for the dashboard data and conversation backend.
+    """
+    mocker.patch.object(Cfg, "GROQ_API_KEY", "configured")
+    mocker.patch.object(Cfg, "LLM_PROVIDER", "groq")
+    mocker.patch.object(
+        bootstrap, "dashboard_versions", return_value=("reports", "", b"v1")
+    )
+    mocker.patch.object(bootstrap, "dashboard_data", return_value=([], [], []))
+    scope = Scope(kinds=("rpm",), periods=("2025-06",))
+    ask = mocker.patch.object(
+        bootstrap,
+        "dashboard_question",
+        side_effect=[("Resposta à primeira pergunta", scope), HTTPError("AI")],
+    )
+    app = AppTest.from_file(str(Cfg.STREAMLIT_APP_PATH), default_timeout=25)
+    app.run()
+    assert not app.chat_input
+    app.button(key="open_document_chat").click().run()
+    ask.assert_not_called()
+    app.chat_input[0].set_value("O que diz o RPM de junho de 2025?").run()
+    assert ask.call_args.args[1:] == ("groq", Scope(), None, None)
+    assert len(app.chat_message) == 2
+
+    app.selectbox(key="document_chat_provider_select").select("ollama").run()
+    app.chat_input[0].set_value("E quais riscos foram apresentados?").run()
+    assert ask.call_args.args[1:] == ("ollama", scope, None, None)
+    assert "provedor está indisponível" in app.warning[0].value
+    app.run()
+    assert len(app.chat_message) == 2
+    assert not app.exception
+
+    another = AppTest.from_file(
+        str(Cfg.STREAMLIT_APP_PATH), default_timeout=25
+    )
+    another.run().button(key="open_document_chat").click().run()
+    assert not another.chat_message
+    assert (
+        another.selectbox(key="document_chat_provider_select").value == "groq"
+    )
+
+    next(
+        button for button in app.button if button.label == "Nova conversa"
+    ).click().run()
+    assert not app.chat_message
+    ask.side_effect = None
+    ask.return_value = ("Nova resposta", Scope())
+    app.chat_input[0].set_value("Quais edições estão no acervo?").run()
+    assert ask.call_args.args[1:] == ("ollama", Scope(), None, None)
 
 
 def test_dashboard_summary_cites_only_selected_minutes(mocker):
