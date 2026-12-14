@@ -1,1 +1,1 @@
-"""Chainlit and Streamlit entry points."""
+"""Streamlit dashboard and document chat components."""
