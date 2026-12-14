@@ -18,7 +18,7 @@ com o comportamento esperado na [especificação técnica](docs/spec.md). Use o
 | Recorte por edição, período ou reunião | [Recuperação](src/lastro_ai/agent/tools/retrieval.py) | [Recortes, sessão e citações](tests/test_grounding.py) |
 | Respostas, citações ou provedor de linguagem | [Agente](src/lastro_ai/agent/core.py), [contrato de consulta](src/lastro_ai/api/qa.py), [prompts](src/lastro_ai/prompts/agent.toml) e [adaptadores Groq e Ollama](src/lastro_ai/agent/services/) | [Recortes, sessão e citações](tests/test_grounding.py) |
 | Indicadores, histórico da Selic ou painel | [Histórico oficial](src/lastro_ai/core/rates.py), [análise das atas](src/lastro_ai/core/copom_analytics.py) e [interface Streamlit](src/lastro_ai/web/streamlit_app.py) | [Indicadores](tests/test_copom_analytics.py) e [painel](tests/test_dashboard.py) |
-| Comandos, chat ou montagem dos componentes | [CLI](src/lastro_ai/cli.py), [chat Chainlit](src/lastro_ai/web/app.py) e [composição](src/lastro_ai/bootstrap.py) | [Fronteiras de importação](tests/test_architecture.py) |
+| Comandos, chat ou montagem dos componentes | [CLI](src/lastro_ai/cli.py), [consulta no painel](src/lastro_ai/web/document_chat.py) e [composição](src/lastro_ai/bootstrap.py) | [Fronteiras de importação](tests/test_architecture.py) |
 
 ## Contratos e composição
 
@@ -66,8 +66,8 @@ Use Python 3.11 ou posterior. O checkout indica Python 3.13 em
 [`.python-version`](.python-version). Prepare o ambiente com `uv sync --locked`
 e execute os comandos a partir da raiz. O comando `uv run lastro` é o ponto de
 entrada instalado. `uv run main.py <comando>` usa a mesma CLI no checkout.
-Para abrir as interfaces locais, use `uv run lastro web` para o chat e
-`uv run lastro streamlit` para o painel.
+Para abrir o painel com a consulta integrada, use `uv run lastro web`.
+O comando `uv run lastro streamlit` abre a mesma interface.
 
 ```sh
 uv run pytest

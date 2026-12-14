@@ -1,9 +1,10 @@
 # Lastro.ai
 
-Assistente conversacional independente para consultar os Relatórios de
-Política Monetária (RPM), os Relatórios de Inflação (RI) e as atas do Copom do
-Banco Central do Brasil. As respostas apresentam links para as páginas
-recuperadas. A aplicação sinaliza quando o recorte pedido está fora do acervo.
+Painel de política monetária para acompanhar as decisões do Copom e as
+expectativas do Focus. A consulta integrada abrange as atas do Copom, os
+Relatórios de Política Monetária (RPM) e os Relatórios de Inflação (RI) do
+Banco Central do Brasil. As respostas citam as páginas recuperadas e informam
+quando o acervo não cobre o recorte pedido.
 
 ## Instalação e uso
 
@@ -30,25 +31,52 @@ uv run lastro process_copom_minutes 2020
 uv run lastro web
 ```
 
-A interface Chainlit abre em `http://127.0.0.1:8000`. Para consultar no terminal
-ou abrir o painel de atas, use os comandos abaixo.
+O painel e a consulta abrem em [http://127.0.0.1:8501](http://127.0.0.1:8501).
+`uv run lastro streamlit` é um atalho para a mesma interface. Para consultar
+no terminal, use os comandos abaixo.
 
 ```sh
 uv run lastro ask "Quais riscos o Copom apontou na ata mais recente?"
 uv run lastro search "Compare as decisões das reuniões 268 e 269 do Copom."
-uv run lastro streamlit
 ```
 
-`uv run main.py <comando>` também funciona no checkout. As interfaces ficam
-disponíveis apenas na máquina local com os comandos acima.
+`uv run main.py <comando>` também funciona no checkout. O servidor web aceita
+conexões locais por padrão.
 
-## Painel de atas do Copom
+## Painel de política monetária
 
-O painel abre em `http://127.0.0.1:8501`. Escolha uma reunião para ler os
-destaques da ata com links para o PDF, conferir a decisão e comparar a sinalização
-do Copom com a reunião anterior. Use **Explore no chat** para copiar uma pergunta
-sobre a reunião selecionada. O botão **Abrir chat** aponta para o servidor
-Chainlit. Se ele estiver em outro endereço, defina `LASTRO_CHAT_URL` no `.env`.
+O calendário oficial inclui reuniões futuras e o horário previsto para cada
+ata, quando informado pelo Banco Central. A página da reunião recebe o
+comunicado assim que ele entra no catálogo do BCB e incorpora a ata quando ela
+é publicada. Na comparação com a reunião anterior, alterne entre comunicado
+e ata para ver as projeções de inflação, o balanço de riscos e a sinalização
+para os próximos passos. As variações das projeções comparam o mesmo índice
+e o mesmo horizonte nas duas reuniões.
+
+Na aba **Linguagem**, o escore hawkish/dovish do comunicado aparece assim que
+o texto oficial é carregado. A seção **Tom do comunicado** mostra o escore,
+os pesos de cada direção e a variação frente ao comunicado anterior. A ata
+tem seu próprio escore na mesma aba.
+
+`uv run lastro web` consulta as fontes do BCB ao iniciar e depois a cada
+cinco minutos, inclusive sem navegador conectado. Para atualizar os dados
+da página separadamente, execute `uv run lastro refresh_copom`. A página
+usa os documentos oficiais para a comparação. A busca por páginas na
+consulta integrada usa o acervo preparado por `process_copom_minutes`.
+
+[Calendário do Copom](https://www.bcb.gov.br/controleinflacao/copom) ·
+[Catálogo de atas e comunicados](https://dadosabertos.bcb.gov.br/dataset/atas-comunicados-copom)
+
+Escolha uma reunião para ler os destaques da ata, conferir a decisão e
+comparar a sinalização do Copom com a reunião anterior. Para perguntar sobre
+a ata, escolha um tema em **Leitura da ata** e clique em **Abrir pergunta**.
+A sugestão aparece pronta para editar e enviar. O botão **Consultar
+documentos**, no cabeçalho, abre uma conversa sobre todo o acervo.
+
+Cada reunião tem sua própria conversa. O histórico fica na sessão da aba do
+navegador e **Nova conversa** reinicia o diálogo aberto. As perguntas livres
+consultam os documentos publicados. As séries numéricas do Focus e da Selic
+podem ser examinadas nas abas do painel.
 
 O menu no canto superior direito permite alternar entre tema claro, escuro e
 a preferência do sistema. Para compartilhar uma reunião, selecione-a e copie
@@ -64,25 +92,44 @@ incorpora as medianas do Focus anteriores à decisão quando houver cobertura.
 As citações levam ao PDF da reunião e à fonte do Focus. Se faltarem dados do
 Focus para a reunião, a análise usa a ata e informa essa lacuna.
 
-Para preencher a aba **Focus**, publique as medianas anuais do Banco Central.
-O comando abaixo coleta desde 2020 até o ano corrente. Passe `--start_year`
+A aba **Focus** mostra como as expectativas mudaram em torno da reunião
+selecionada. Use **Publicações do Focus até** para ver as expectativas que já
+estavam públicas naquele dia. Por padrão, o filtro abre na véspera da decisão.
+Para consultar as revisões seguintes, selecione uma data posterior. A leitura
+pré-decisão da Selic mostra a mediana, o desvio-padrão, o número de respondentes
+e as datas de coleta e publicação, quando o BCB disponibiliza esses dados.
+O painel compara a expectativa à meta oficial a partir do dia da decisão.
+Logo abaixo do filtro, **Exportar nota da reunião** oferece um PDF de uma
+página com a decisão, a comparação com a reunião anterior, os números do
+Focus no corte e links para o Banco Central. O CSV usa o mesmo corte e inclui
+as tabelas detalhadas e os trechos completos usados na comparação.
+
+Escolha o ano projetado para acompanhar IPCA, Selic de fim de ano, PIB,
+câmbio, IGP-M, resultados primário e nominal e dívida líquida do setor
+público. O gráfico marca a decisão e, quando disponível, a divulgação da ata.
+As revisões mostram como as projeções mudaram no período. Outras notícias
+podem ter influenciado essas mudanças.
+
+Atualize acervos existentes para habilitar o filtro e as estatísticas por
+reunião. A primeira coleta também consulta o arquivo oficial de boletins.
+Por padrão, a coleta vai de 2020 até o ano corrente. Use `--start_year`
 e `--end_year` para publicar outro intervalo.
 
 ```sh
 uv run lastro refresh_focus
+uv run lastro refresh_selic
 ```
 
-Selecione o ano projetado para ver IPCA, Selic, PIB, câmbio e IGP-M antes da
-decisão, a revisão em quatro semanas e o histórico recente de cada indicador.
+O segundo comando atualiza as decisões da Selic e as datas oficiais de
+divulgação das atas.
+
 [Séries oficiais da pesquisa Focus](https://dadosabertos.bcb.gov.br/dataset/expectativas-mercado)
 
 ## Apresentação na web
 
-Sirva o painel e o chat por um proxy HTTPS que encaminhe as conexões WebSocket
-às respectivas portas locais. Use o endereço público do chat em
-`LASTRO_CHAT_URL` e acrescente a origem HTTPS do chat a `allow_origins` em
-[`.chainlit/config.toml`](.chainlit/config.toml). Mantenha o acervo publicado
-no diretório `LASTRO_DATA_DIR` do servidor.
+Sirva a aplicação por um proxy HTTPS que encaminhe o tráfego HTTP e as
+conexões WebSocket à porta do Streamlit. Mantenha o acervo publicado no
+diretório `LASTRO_DATA_DIR` do servidor.
 
 ## Acervo e atualização
 
@@ -91,7 +138,8 @@ no diretório `LASTRO_DATA_DIR` do servidor.
 `process_copom_minutes` usa o catálogo oficial de atas e atualiza o histórico da
 meta Selic. Para atualizar apenas a série de decisões, use
 `uv run lastro refresh_selic`. O painel apresenta a decisão oficial, a taxa
-identificada no texto da ata e um escore lexical de linguagem.
+identificada no texto da ata e um escore de tom que considera o vocabulário
+e a orientação futura da Selic.
 
 A ingestão arquiva PDFs por edição e SHA-256 em `data/raw`, extrai páginas para
 `data/interim` e publica o corpus consultável em `data/processed`.
