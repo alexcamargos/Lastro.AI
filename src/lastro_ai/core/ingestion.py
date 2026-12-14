@@ -280,7 +280,12 @@ def known_sources(root: Path) -> list[Source]:
             logger.warning("PDF legado ignorado, {}: {}", path.name, error)
             continue
         sources[source.document_id] = source
-    for receipt in sorted(root.glob("bcb/*/*/*/*/source.json")):
+    receipts = (
+        receipt
+        for document_type in ("ata_copom", "ri", "rpm")
+        for receipt in (root / "bcb" / document_type).glob("*/*/*/source.json")
+    )
+    for receipt in sorted(receipts):
         data = json.loads(receipt.read_text(encoding="utf-8"))
         source = Source(
             **{key: data.get(key) for key in Source.__annotations__}
