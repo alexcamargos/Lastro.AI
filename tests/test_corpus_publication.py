@@ -114,6 +114,8 @@ def test_reingestion_replaces_only_the_selected_edition(tmp_path, mocker):
         metadata={"document_id": "rpm-2025-06", "page": 2},
     )
     corpus.publish([existing, other], False, 128)
+    pinned = embedding.generation_path(tmp_path)
+    assert pinned is not None
     replacement = Document(
         page_content="Primeira edição corrigida",
         metadata={"document_id": "rpm-2025-03", "page": 3},
@@ -127,6 +129,12 @@ def test_reingestion_replaces_only_the_selected_edition(tmp_path, mocker):
         ]
     )
     assert model.encode.call_args.args[0] == [replacement.page_content]
+    assert sorted(
+        doc.page_content for doc in corpus.snapshot(pinned).documents
+    ) == sorted([existing.page_content, other.page_content])
+    assert sorted(doc.page_content for doc in corpus.snapshot().documents) == (
+        sorted([replacement.page_content, other.page_content])
+    )
 
 
 def test_catalog_accepts_links_from_chat_citations():
