@@ -1,9 +1,8 @@
-"""Render the meeting briefing, questions and pre-decision market context."""
+"""Render the meeting briefing and follow-up questions."""
 
 from collections.abc import Callable
 from functools import partial
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 from groq import APIError
@@ -11,18 +10,10 @@ from httpx import HTTPError
 from loguru import logger
 from ollama import ResponseError
 
-from lastro_ai import config as Cfg
-
-_FOCUS_LABELS = {
-    "IPCA": "IPCA",
-    "Selic": "Selic",
-    "PIB Total": "PIB",
-    "Câmbio": "Câmbio",
-    "IGP-M": "IGP-M",
-}
+from lastro_ai.api.copom import LexicalTone, ReleaseRef
 
 
-@st.dialog("Hawkish e dovish nas atas do Copom")
+@st.dialog("Hawkish e dovish na comunicação do Copom")
 def _tone_dialog() -> None:
     """Explain monetary policy tone and link to introductory reading."""
     st.markdown(
@@ -38,7 +29,7 @@ def _tone_dialog() -> None:
         "que poderiam levar o Copom a alterar a taxa."
     )
 
-    st.subheader("Como o Lastro lê o tom das atas")
+    st.subheader("Como o Lastro calcula o tom")
     st.markdown(
         "Na análise de sentimento do painel, o foco é a linguagem sobre "
         "política monetária. Expressões como **inflação acima da meta** "
@@ -46,13 +37,27 @@ def _tone_dialog() -> None:
         "**Queda da inflação** e **ciclo de flexibilização** puxam para "
         "o lado dovish. Palavras genéricas como **inflação** aparecem "
         "no vocabulário com peso zero.\n\n"
-        "O escore vai de **−1** (predomínio dovish) a **+1** (predomínio "
-        "hawkish). Valores próximos de **0** indicam pouca diferença entre "
-        "os pesos. Sem expressões direcionais, o escore também é zero.\n\n"
+        "O escore lexical vai de **−1** (predomínio dovish) a **+1** "
+        "(predomínio hawkish). Valores próximos de **0** indicam pouca "
+        "diferença entre os pesos. Sem expressões direcionais, o escore "
+        "lexical é zero.\n\n"
+        "Na comparação de comunicados, o escore lexical é calculado sobre "
+        "o texto de cada publicação. A variação mede a diferença entre "
+        "o comunicado atual e o anterior.\n\n"
+        "No **tom da ata**, um sinal claro de corte ou de alta nas seções "
+        "de condução e decisão prevalece sobre o vocabulário geral. "
+        "O escore alcança pelo menos o limiar da direção sinalizada. "
+        "Uma ata pode prever novos cortes e ainda descrever a política "
+        "como restritiva. Com sinais conflitantes ou sem indicação de "
+        "corte ou alta, o painel usa o escore lexical.\n\n"
         "Leia o contexto antes de interpretar o número. Uma ata pode "
         "mencionar alta da inflação ao descrever um cenário hipotético. "
         "Use o escore como ponto de partida para ler a ata e "
-        "confira a decisão da Selic no painel."
+        "confira a decisão da Selic no painel.\n\n"
+        "A seção **Orientação para a Selic** procura indicações nas "
+        "seções sobre condução e decisão e mostra os trechos da ata. "
+        "Um corte já decidido pode vir acompanhado de cautela quanto "
+        "aos próximos passos."
     )
 
     with st.expander("Bibliografia para continuar"):
@@ -89,6 +94,74 @@ def render_tone_help(location: str) -> None:
         _tone_dialog()
 
 
+def _statement_score(
+    label: str,
+    ref: ReleaseRef,
+    tone: LexicalTone | None,
+    url: str,
+    delta: str | None = None,
+) -> None:
+    """Show one communiqué's tone and link to its official source.
+
+    Args:
+        label: Position of the statement in the comparison.
+        ref: Official meeting number and publication date.
+        tone: Lexical results, if the text was available.
+        url: Official BCB source for the statement.
+        delta: Formatted change against the preceding statement, if available.
+    """
+    st.markdown(f"**{label} · {ref.number}ª reunião**")
+    year, month, day = ref.published_on.split("-")
+    st.caption(f"Publicado em {day}/{month}/{year}")
+    if tone is None:
+        st.caption("Texto oficial indisponível para calcular o escore.")
+    else:
+        st.metric(
+            "Escore lexical",
+            f"{tone.score:+.3f}".replace(".", ","),
+            delta=delta,
+            delta_color="off",
+            delta_description="vs. comunicado anterior" if delta else None,
+        )
+        st.markdown(f"**{tone.label.capitalize()}**")
+        st.caption(f"Peso hawkish {tone.hawkish} · Peso dovish {tone.dovish}")
+    st.markdown(f"[Comunicado oficial da {ref.number}ª reunião]({url})")
+
+
+def render_statement_tones(
+    current: ReleaseRef,
+    previous: ReleaseRef | None,
+    tones: tuple[LexicalTone | None, LexicalTone | None],
+    official_url: Callable[[ReleaseRef], str],
+) -> None:
+    """Compare the lexical score of two consecutive official statements.
+
+    Args:
+        current: Statement for the selected meeting.
+        previous: Statement for the immediately preceding meeting, if known.
+        tones: Current and prior scores computed with the same lexicon.
+        official_url: Resolve official source links from publication metadata.
+    """
+    st.caption("Escala de −1 (dovish) a +1 (hawkish).")
+    current_tone, previous_tone = tones
+    delta = None
+    if current_tone is not None and previous_tone is not None:
+        change = round(current_tone.score, 3) - round(previous_tone.score, 3)
+        delta = f"{change:+.3f}".replace(".", ",")
+    current_column, previous_column = st.columns(2, border=True)
+    with current_column:
+        _statement_score(
+            "Atual", current, current_tone, official_url(current), delta
+        )
+    with previous_column:
+        if previous is None:
+            st.caption("Comunicado da reunião anterior indisponível.")
+        else:
+            _statement_score(
+                "Anterior", previous, previous_tone, official_url(previous)
+            )
+
+
 def _excerpts(source: str, excerpts: list[tuple[str, int]]) -> None:
     """Show documentary excerpts with a link to each physical PDF page.
 
@@ -101,8 +174,22 @@ def _excerpts(source: str, excerpts: list[tuple[str, int]]) -> None:
         st.markdown(f"[Página {page} da ata]({source}#page={page})")
 
 
+def render_guidance(row: pd.Series) -> None:
+    """Show the policy guidance and allow inspection of the cited passage.
+
+    Args:
+        row: Selected meeting with the analysis and source PDF.
+    """
+    with st.container(border=True):
+        st.subheader("Orientação para a Selic")
+        st.markdown(f"**{row['guidance_label']}**")
+        if row["guidance_excerpts"]:
+            with st.expander("Trechos da ata sobre os próximos passos"):
+                _excerpts(row["source"], row["guidance_excerpts"])
+
+
 def _compare(row: pd.Series, prior: pd.Series) -> None:
-    """Compare the decision, lexical score and documentary signals.
+    """Compare the decision, tone score and documentary signals.
 
     Args:
         row: Analysis of the selected meeting.
@@ -114,7 +201,7 @@ def _compare(row: pd.Series, prior: pd.Series) -> None:
                 st.markdown(f"### {item['meeting_number']}ª reunião")
                 st.write(item["decision"])
                 st.metric(
-                    "Escore lexical",
+                    "Escore de tom",
                     f"{item['sentiment_score']:+.3f}".replace(".", ","),
                 )
                 st.link_button(
@@ -174,22 +261,22 @@ def _generated_report(
 def render_reading(
     row: pd.Series,
     prior: pd.Series | None,
-    chat_url: str | None,
     corpus_version: str,
     summarize: Callable[[str, int], str],
     focus_version: str | None,
     analyze: Callable[[str, int], str],
+    ask_about: Callable[[str], None],
 ) -> None:
     """Show the selected minutes and turn detected topics into questions.
 
     Args:
         row: Selected meeting and its excerpts.
         prior: Immediately preceding meeting, if present in the corpus.
-        chat_url: Address of the chat when reachable by the visitor.
         corpus_version: Published corpus generation shown by the dashboard.
         summarize: On-demand summary of a meeting in that generation.
         focus_version: Published Focus version, if readable.
         analyze: On-demand analysis with the selected Focus data.
+        ask_about: Open a conversation with an editable suggested question.
     """
     meeting = int(row["meeting_number"])
     official = row["selic"]
@@ -200,11 +287,13 @@ def render_reading(
         st.write(row["decision"])
     with tone_col.container(border=True, gap=None):
         st.metric(
-            "Tom lexical da ata",
+            "Tom da ata",
             f"{row['sentiment_score']:+.3f}".replace(".", ","),
         )
         st.write(row["sentiment_label"].title())
         render_tone_help("reading")
+
+    render_guidance(row)
 
     with st.container(border=True):
         st.header("Análise macroeconômica integrada")
@@ -240,7 +329,7 @@ def render_reading(
                 _excerpts(row["source"], brief["excerpts"])
 
     with followup:
-        st.header("Explore no chat")
+        st.header("Pergunte sobre a ata")
         topics = [brief["topic"] for brief in row["briefs"]] or ["Destaques"]
         questions = dict(zip(topics, row["questions"], strict=True))
         if (
@@ -254,14 +343,14 @@ def render_reading(
                 "riscos e na sinalização sobre a Selic? Cite as duas atas."
             )
         topic = st.selectbox("Tema da pergunta", list(questions))
-        st.code(questions[topic], language=None, wrap_lines=True)
-        st.caption("Copie a pergunta e cole no chat para consultar as fontes.")
-        if chat_url:
-            st.link_button(
-                "Abrir chat", chat_url, icon=":material/arrow_outward:"
-            )
-        else:
-            st.caption("O chat está indisponível neste endereço.")
+        st.write(questions[topic])
+        st.button(
+            "Abrir pergunta",
+            key="open_copom_question",
+            icon=":material/forum:",
+            on_click=ask_about,
+            args=(questions[topic],),
+        )
 
         st.header("Síntese por IA")
         st.caption(
@@ -290,106 +379,3 @@ def render_reading(
                 )
             ]
             st.table(terms, hide_index=True, height=340, border="horizontal")
-
-
-def render_focus(
-    data: pd.DataFrame, reference_date: str, comparison: pd.DataFrame
-) -> None:
-    """Show market expectations as of the selected decision date.
-
-    Args:
-        data: Official daily annual Focus expectations.
-        reference_date: ISO date of the selected Copom decision.
-        comparison: Published pre-decision medians and four-week revisions.
-    """
-    st.header("Expectativas do mercado antes da decisão")
-    st.caption(
-        "Medianas anuais da pesquisa Focus. A tabela usa a última coleta "
-        "disponível antes da decisão e mostra a revisão em quatro semanas."
-    )
-    st.link_button("Fonte · Banco Central do Brasil", Cfg.FOCUS_CATALOG_URL)
-    if data.empty:
-        st.info("Publique o histórico com `uv run lastro refresh_focus`.")
-        return
-
-    cutoff = pd.Timestamp(reference_date)
-    if comparison.empty:
-        st.info("O histórico Focus publicado não cobre esta reunião.")
-        return
-    years = sorted(comparison["target_year"].unique().tolist())
-    selected_year = st.selectbox(
-        "Ano projetado",
-        years,
-        index=years.index(cutoff.year) if cutoff.year in years else 0,
-    )
-    paired = comparison[comparison["target_year"] == selected_year]
-    order = {name: index for index, name in enumerate(_FOCUS_LABELS)}
-    paired = paired.sort_values(
-        "indicator", key=lambda names: names.map(order)
-    )
-    table = []
-    for item in paired.itertuples(index=False):
-        is_exchange = item.indicator == "Câmbio"
-        revision = item.revision
-        table.append(
-            {
-                "Indicador": _FOCUS_LABELS[item.indicator],
-                "Mediana": f"{item.median:.2f}".replace(".", ",")
-                + ("" if is_exchange else "%"),
-                "Revisão (4 sem.)": (
-                    "—"
-                    if pd.isna(revision)
-                    else f"{revision:+.2f}".replace(".", ",")
-                    + ("" if is_exchange else " p.p.")
-                ),
-                "Coleta": item.observation.strftime("%d/%m/%Y"),
-            }
-        )
-    st.table(table, hide_index=True, border="horizontal")
-    st.caption(
-        "Câmbio em reais por dólar. — indica ausência de base comparável."
-    )
-    st.subheader("Evolução antes da decisão")
-    st.caption("Até 90 dias de coletas para o indicador e o ano escolhidos.")
-    indicator = st.selectbox(
-        "Série para acompanhar",
-        paired["indicator"].tolist(),
-        format_func=_FOCUS_LABELS.__getitem__,
-    )
-    unit = "R$/US$" if indicator == "Câmbio" else "%"
-    recent = data.loc[
-        (data["indicator"] == indicator)
-        & (data["target_year"] == selected_year)
-        & data["observation"].between(
-            cutoff - pd.Timedelta(days=90), cutoff, inclusive="left"
-        ),
-        ["observation", "median"],
-    ]
-    chart = (
-        alt.Chart(recent)
-        .mark_line(strokeWidth=2.5, point=len(recent) < 2)
-        .encode(
-            x=alt.X(
-                "observation:T",
-                title="Data da coleta",
-                axis=alt.Axis(format="%d/%m", tickCount=5),
-            ),
-            y=alt.Y(
-                "median:Q",
-                title=f"Mediana ({unit})",
-                scale=alt.Scale(zero=False),
-            ),
-            tooltip=[
-                alt.Tooltip(
-                    "observation:T", title="Coleta", format="%d/%m/%Y"
-                ),
-                alt.Tooltip("median:Q", title="Mediana", format=".2f"),
-            ],
-        )
-        .properties(
-            height=260,
-            description="Histórico das medianas da pesquisa Focus.",
-            usermeta={"embedOptions": {"actions": False}},
-        )
-    )
-    st.altair_chart(chart)
