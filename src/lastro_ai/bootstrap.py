@@ -4,10 +4,13 @@ from collections.abc import Callable
 from datetime import date
 from functools import lru_cache, partial
 from pathlib import Path
+from threading import Event
 from typing import cast
 
 import pandas as pd
+from filelock import Timeout
 from langchain_core.documents import Document
+from loguru import logger
 from sentence_transformers import CrossEncoder
 
 from lastro_ai import config as Cfg
@@ -15,6 +18,13 @@ from lastro_ai.agent.core import LastroAgent
 from lastro_ai.agent.services.groq import create_groq_model
 from lastro_ai.agent.services.ollama import create_ollama_model
 from lastro_ai.agent.tools.retrieval import Retriever
+from lastro_ai.api.copom import (
+    LexicalTone,
+    Meeting,
+    NoteSource,
+    Release,
+    ReleaseRef,
+)
 from lastro_ai.api.qa import Evidence, Retrieval, Scope
 from lastro_ai.core.copom_analytics import (
     audit_rows,
@@ -24,8 +34,14 @@ from lastro_ai.core.copom_analytics import (
     load_copom_lexicon,
     macro_context,
     reading_guide,
+    score_statement,
     vocabulary_summary,
 )
+from lastro_ai.core.copom_comparison import (
+    compare_projections,
+    extract_release,
+)
+from lastro_ai.core.copom_feed import CopomFeed, release_url
 from lastro_ai.core.embedding import Corpus, generation_path, read_pages
 from lastro_ai.core.extracting import normalize_document
 from lastro_ai.core.focus import (
@@ -35,9 +51,245 @@ from lastro_ai.core.focus import (
     refresh_focus,
 )
 from lastro_ai.core.ingestion import archive_document
+from lastro_ai.core.meeting_note import build_note, note_csv
+from lastro_ai.core.note_pdf import note_pdf
 from lastro_ai.core.pipeline import IngestionPipeline
 from lastro_ai.core.prompts import load_system_prompt, load_task_prompt
 from lastro_ai.core.rates import history_path, read_history, refresh_history
+
+
+def _copom_feed() -> CopomFeed:
+    """Connect official data collection, storage and document extraction.
+
+    Returns:
+        Copom feed shared through the configured data directory.
+    """
+    return CopomFeed(
+        Cfg.RAW_DATA_DIR, Cfg.INTERIM_DIR, Cfg.COPOM_FEED_DIR, extract_release
+    )
+
+
+def update_copom() -> bool:
+    """Update the official agenda and publications immediately.
+
+    Returns:
+        Whether the three official feeds refreshed successfully.
+    """
+    return _copom_feed().refresh()
+
+
+def poll_copom(stop: Event) -> None:
+    """Update official Copom data at startup and while the web server runs.
+
+    Args:
+        stop: Signal that the server is shutting down.
+    """
+    while not stop.is_set():
+        try:
+            update_copom()
+        except Timeout:
+            logger.info("Já há uma atualização do Copom em andamento.")
+        except OSError as error:
+            logger.warning("Falha ao iniciar atualização do Copom: {}", error)
+        stop.wait(Cfg.COPOM_REFRESH_SECONDS)
+
+
+def dashboard_meetings() -> tuple[Meeting, ...]:
+    """Read the published Copom agenda and document catalog.
+
+    Returns:
+        Scheduled and published meetings without accessing the network.
+    """
+    return _copom_feed().meetings()
+
+
+def dashboard_release(ref: ReleaseRef) -> Release | None:
+    """Read the official comparison evidence for one publication.
+
+    Args:
+        ref: Identity of a published communiqué or minutes.
+
+    Returns:
+        Available documentary evidence for the selected edition.
+    """
+    return _copom_feed().document(ref)
+
+
+def preceding_meeting(
+    meeting: Meeting, catalog: tuple[Meeting, ...]
+) -> Meeting | None:
+    """Find the official meeting immediately before the selected one.
+
+    Args:
+        meeting: Selected meeting with its official number, if assigned.
+        catalog: Published official agenda and release catalog.
+
+    Returns:
+        Entry corresponding to the preceding meeting, if covered.
+    """
+    if meeting.number is None:
+        return None
+    return next(
+        (item for item in catalog if item.number == meeting.number - 1), None
+    )
+
+
+def dashboard_statement_tones(
+    current: ReleaseRef,
+    previous: ReleaseRef | None,
+    lexicon_source: bytes | None = None,
+) -> tuple[LexicalTone | None, LexicalTone | None]:
+    """Score two published statements with the same version of the lexicon.
+
+    Args:
+        current: Statement of the selected meeting.
+        previous: Statement of the immediately preceding meeting, if known.
+        lexicon_source: Pinned lexicon bytes, or the packaged default.
+
+    Returns:
+        Current and previous scores, absent when the official prose is missing.
+    """
+    lexicon = load_copom_lexicon(lexicon_source)
+    scores = []
+    for ref in (current, previous):
+        release = (
+            dashboard_release(ref)
+            if ref and ref.kind == "comunicado"
+            else None
+        )
+        text = release.statement_text if release else None
+        scores.append(score_statement(text, lexicon) if text else None)
+    return scores[0], scores[1]
+
+
+def dashboard_note(
+    meeting: Meeting,
+    prior: Meeting | None,
+    rates: tuple[float | None, float | None],
+    indexed_source: str | None,
+    focus_cutoff: date | None,
+    focus_frames: tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame],
+) -> tuple[bytes, bytes]:
+    """Produce both downloads from the same selection of official sources.
+
+    Args:
+        meeting: Selected meeting.
+        prior: Immediately preceding official meeting, if published.
+        rates: Official rate and difference against the previous target.
+        indexed_source: Source of the indexed minutes, if available.
+        focus_cutoff: Last day included by the Focus widget.
+        focus_frames: Meeting, annual and window estimates visible at the cut.
+
+    Returns:
+        One-page PDF and CSV bytes for the selected meeting.
+    """
+    pairs = (
+        (prior.minutes if prior else None, meeting.minutes),
+        (prior.statement if prior else None, meeting.statement),
+    )
+    older_ref, current_ref = next(
+        (pair for pair in pairs if pair[0] and pair[1]),
+        (None, meeting.minutes or meeting.statement),
+    )
+    before = dashboard_release(older_ref) if older_ref else None
+    after = dashboard_release(current_ref) if current_ref else None
+    comparable = all(
+        release
+        and (
+            release.projections
+            or release.projection_notes
+            or release.risks
+            or release.guidance
+        )
+        for release in (before, after)
+    )
+    if current_ref and current_ref.kind == "ata" and not comparable:
+        fallback_older, fallback_current = pairs[1]
+        if fallback_older and fallback_current:
+            fallback_before = dashboard_release(fallback_older)
+            fallback_after = dashboard_release(fallback_current)
+            if fallback_before and fallback_after:
+                older_ref, current_ref = fallback_older, fallback_current
+                before, after = fallback_before, fallback_after
+    sources = []
+    if meeting.statement:
+        sources.append(
+            NoteSource(
+                "decisao",
+                "Comunicado da decisão",
+                release_url(meeting.statement),
+            )
+        )
+    elif meeting.minutes:
+        sources.append(
+            NoteSource(
+                "decisao",
+                "Ata oficial da reunião",
+                release_url(meeting.minutes),
+            )
+        )
+    elif indexed_source:
+        sources.append(
+            NoteSource("decisao", "Ata oficial da reunião", indexed_source)
+        )
+    if rates[1] is None and prior and prior.statement:
+        sources.append(
+            NoteSource(
+                "decisao_anterior",
+                "Comunicado da decisão anterior",
+                release_url(prior.statement),
+            )
+        )
+    for role, ref, release in (
+        ("comparacao_anterior", older_ref, before),
+        ("comparacao_atual", current_ref, after),
+    ):
+        if ref:
+            label = "Ata" if ref.kind == "ata" else "Comunicado"
+            sources.append(
+                NoteSource(
+                    role,
+                    f"{label} da {ref.number}ª reunião",
+                    release.url if release else release_url(ref),
+                )
+            )
+    sources.extend(
+        (
+            NoteSource(
+                "selic",
+                "Histórico oficial da Selic",
+                f"{Cfg.BCB_BASE_URL}/controleinflacao/historicotaxasjuros",
+            ),
+            NoteSource(
+                "focus", "Séries da pesquisa Focus", Cfg.FOCUS_CATALOG_URL
+            ),
+            NoteSource(
+                "boletins",
+                "Arquivo dos boletins Focus",
+                f"{Cfg.BCB_BASE_URL}/publicacoes/focus/cronologicos",
+            ),
+        )
+    )
+    if not (meeting.statement or meeting.minutes or indexed_source):
+        sources.append(
+            NoteSource(
+                "calendario",
+                "Calendário oficial do Copom",
+                f"{Cfg.BCB_BASE_URL}/controleinflacao/copom",
+            )
+        )
+    note = build_note(
+        meeting,
+        prior,
+        rates,
+        current_ref.kind if current_ref and older_ref else None,
+        (before, after),
+        compare_projections(before, after),
+        focus_cutoff,
+        focus_frames,
+        tuple(sources),
+    )
+    return note_pdf(note), note_csv(note)
 
 
 @lru_cache(maxsize=1)
@@ -72,13 +324,17 @@ def _rank(pairs: list[list[str]]) -> list[float]:
     return [float(score) for score in _reranker().predict(pairs)]
 
 
-def retriever() -> Retriever:
-    """Connect retrieval with the current corpus.
+def retriever(corpus_version: str | None = None) -> Retriever:
+    """Connect retrieval with the published corpus.
+
+    Args:
+        corpus_version: Pinned dashboard generation, when applicable.
 
     Returns:
         Scoped retriever backed by an immutable snapshot.
     """
-    return Retriever(corpus().snapshot, _rank)
+    generation = Path(corpus_version) if corpus_version else None
+    return Retriever(partial(corpus().snapshot, generation), _rank)
 
 
 def ingestion_pipeline(*, reuse_archived: bool = False) -> IngestionPipeline:
@@ -157,19 +413,60 @@ def _create_generator(
 def create_agent(
     provider: str | None = None,
     scope: Scope = Scope(),
+    *,
+    default_scope: Scope = Scope(),
+    corpus_version: str | None = None,
 ) -> LastroAgent:
     """Connect a supported provider and the shared corpus to one session.
 
     Args:
         provider: Provider override.
         scope: Optional session scope to retain.
+        default_scope: Dashboard recorte for unqualified questions.
+        corpus_version: Pinned dashboard generation, when applicable.
 
     Returns:
         Conversational agent bound to the selected model.
     """
     prompt = validate_prompt()
     generate = _create_generator(provider)
-    return LastroAgent(retriever().retrieve, generate, prompt, scope)
+    retrieve = partial(
+        retriever(corpus_version).retrieve, default=default_scope
+    )
+    return LastroAgent(retrieve, generate, prompt, scope)
+
+
+def dashboard_question(
+    question: str,
+    provider: str,
+    previous: Scope,
+    meeting: int | None,
+    corpus_version: str | None,
+) -> tuple[str, Scope]:
+    """Answer from the corpus and return the scope for the next turn.
+
+    Args:
+        question: User question from the dashboard.
+        provider: Selected language model provider.
+        previous: Last successfully resolved scope in this conversation.
+        meeting: Dashboard meeting used as the initial reference, if any.
+        corpus_version: Published generation shown when opening the minutes.
+
+    Returns:
+        Markdown with validated citations and the resolved scope.
+    """
+    default = (
+        Scope(kinds=("ata_copom",), meetings=(meeting,))
+        if meeting is not None
+        else Scope()
+    )
+    agent = create_agent(
+        provider,
+        previous,
+        default_scope=default,
+        corpus_version=corpus_version,
+    )
+    return agent.run(question), agent.scope
 
 
 def _minutes_evidence(
@@ -279,7 +576,10 @@ def _focus_evidence(
         lines = [f"Medianas da Pesquisa Focus (BCB) para {year}."]
         for row in rows.itertuples(index=False):
             exchange = row.indicator == "Câmbio"
-            level_unit = "R$/US$" if exchange else "%"
+            fiscal = str(row.indicator).startswith(("Resultado ", "Dívida "))
+            level_unit = (
+                "R$/US$" if exchange else "% do PIB" if fiscal else "%"
+            )
             revision_unit = "R$/US$" if exchange else "p.p."
             collected_on = cast(pd.Timestamp, row.observation)
             collection = collected_on.strftime("%d/%m/%Y")
@@ -418,6 +718,30 @@ def dashboard_focus(version: str) -> pd.DataFrame:
         Published daily expectations or an empty frame before ingestion.
     """
     return read_focus(Path(version)) if version else pd.DataFrame()
+
+
+def dashboard_meeting_rate(
+    number: int | None,
+) -> tuple[float | None, float | None]:
+    """Read the official decision independently of the indexed minutes.
+
+    Args:
+        number: Official meeting number, when already assigned.
+
+    Returns:
+        Target Selic and its change against the previous meeting, if available.
+    """
+    path = history_path(Cfg.SELIC_HISTORY_DIR) if number is not None else None
+    if path is None or number is None:
+        return None, None
+    rates = {
+        entry["meeting_number"]: entry["selic"] for entry in read_history(path)
+    }
+    current, prior = rates.get(number), rates.get(number - 1)
+    return (
+        current,
+        current - prior if current is not None and prior is not None else None,
+    )
 
 
 def dashboard_versions() -> tuple[str, str, bytes]:
