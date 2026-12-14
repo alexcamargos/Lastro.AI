@@ -477,14 +477,17 @@ class Corpus:
         self._store: VectorStore | None = None
         self._lock = RLock()
 
-    def snapshot(self) -> VectorStore:
-        """Return the current, validated snapshot for one request.
+    def snapshot(self, generation: Path | None = None) -> VectorStore:
+        """Return a validated snapshot for one request.
+
+        Args:
+            generation: Dashboard generation, if already selected.
 
         Returns:
             Immutable reader view of the selected generation.
         """
         with self._lock:
-            generation = generation_path(self.root)
+            generation = generation or generation_path(self.root)
             if self._store is None or generation != self._generation:
                 model = self._store._model if self._store is not None else None
                 store = VectorStore(self.model_name, model)
