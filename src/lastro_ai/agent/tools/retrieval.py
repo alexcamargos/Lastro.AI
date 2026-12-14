@@ -37,12 +37,15 @@ _MONTHS = (
 )
 
 
-def resolve_scope(question: str, previous: Scope = Scope()) -> Scope:
+def resolve_scope(
+    question: str, previous: Scope = Scope(), *, default: Scope = Scope()
+) -> Scope:
     """Find explicit type, meeting and edition references.
 
     Args:
         question: Current conversational query.
         previous: Last resolved scope for elliptical follow-ups.
+        default: Dashboard scope for questions without an explicit recorte.
 
     Returns:
         Document constraints independent of semantic scores.
@@ -130,13 +133,16 @@ def resolve_scope(question: str, previous: Scope = Scope()) -> Scope:
         r"qual foi a justificativa\b)|\b(?:dessa|desse|daquela|daquele)\b",
         normalized,
     )
-    if (
-        follow_up
-        and not (meetings or periods or latest)
-        and (not kinds or kinds == previous.kinds)
-        and not re.search(r"\b(?:anterior|seguinte)\b", normalized)
-    ):
-        return previous
+    relative = re.search(r"\b(?:anterior|seguinte)\b", normalized)
+    if not (meetings or periods or latest or relative):
+        if (
+            follow_up
+            and previous != Scope()
+            and (not kinds or kinds == previous.kinds)
+        ):
+            return previous
+        if default.meetings and (not kinds or kinds == default.kinds):
+            return default
     if (periods or latest) and not kinds and follow_up:
         kinds = previous.kinds
     return Scope(
@@ -306,6 +312,8 @@ class Retriever:
         question: str,
         previous: Scope = Scope(),
         k: int = 5,
+        *,
+        default: Scope = Scope(),
     ) -> Retrieval:
         """Retrieve evidence within each requested scope.
 
@@ -313,11 +321,12 @@ class Retriever:
             question: Current user question.
             previous: Last resolved conversational scope.
             k: Preferred evidence budget, shared across requested groups.
+            default: Dashboard scope for questions without a recorte.
 
         Returns:
             Evidence passages with stable citations and coverage gaps.
         """
-        scope = resolve_scope(question, previous)
+        scope = resolve_scope(question, previous, default=default)
         snapshot = self.snapshot()
         groups, missing, covered = _edition_groups(snapshot.documents, scope)
         if missing or not groups:
