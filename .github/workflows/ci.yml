@@ -33,7 +33,10 @@ jobs:
               "lastro_ai/prompts/agent.toml",
               "lastro_ai/prompts/evaluation.toml",
               "lastro_ai/lexicons/copom.toml",
+              "lastro_ai/web/document_chat.py",
+              "lastro_ai/web/streamlit_app.py",
           }
           assert required <= names, required - names
+          assert "lastro_ai/web/app.py" not in names
           assert any(name.endswith("/entry_points.txt") for name in names)
           PY
