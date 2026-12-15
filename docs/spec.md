@@ -43,6 +43,10 @@ bruto com SHA-256, URL e horário de coleta. A página aberta verifica as novas
 publicações a cada 30 segundos. Os textos mais recentes são conferidos na
 coleta e documentos anteriores são carregados na primeira consulta.
 
+A página oferece links para os comunicados no portal do BCB. Quando a
+edição ainda está sem página associada no acervo, o link abre o arquivo
+cronológico de comunicados, com a reunião indicada no endereço.
+
 A comparação alinha comunicado com comunicado e ata com ata da reunião
 imediatamente anterior. O painel usa os horizontes explícitos da tabela do
 BCB. Períodos que aparecem em apenas um documento ficam sem variação. Os
@@ -114,7 +118,10 @@ selecionada na geração exibida e reutiliza a validação de citações da cons
 A análise macroeconômica integrada usa esses trechos e acrescenta os registros
 da ata sobre projeções, fiscal, câmbio e os riscos para a inflação. As medianas
 e revisões do Focus usam o mesmo corte da aba Focus, do ano da decisão aos três
-anos seguintes. A resposta vincula ao menos um parágrafo às duas fontes
+anos seguintes. A tabela calcula diferenças de IPCA apenas para horizontes
+anuais presentes nas duas fontes. Projeções para quatro trimestres encerrados
+antes de dezembro aparecem em linhas próprias, sem diferença para o Focus
+anual. A resposta vincula ao menos um parágrafo às duas fontes
 quando ambas estiverem disponíveis. Sem cobertura do Focus, a análise usa a
 ata e informa a lacuna. O painel associa o resultado à reunião e às versões do
 corpus e do Focus.
