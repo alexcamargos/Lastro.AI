@@ -58,7 +58,16 @@ def test_official_feed_keeps_its_copy_and_updates_each_source(
             requests.ConnectionError: The communiqué provider is offline.
         """
         endpoint = url.split("/")[-1]
-        if endpoint.startswith("comunicados"):
+        data: list[dict[str, object]]
+        if endpoint == "ultimas":
+            data = [
+                {
+                    "Subtitulo": "283ª reunião",
+                    "DataReferencia": "09/12/2026 21:44:17",
+                    "LinkPagina": "/controleinflacao/comunicadoscopom/21352",
+                }
+            ]
+        elif endpoint.startswith("comunicados"):
             if offline:
                 raise requests.ConnectionError("source offline")
             data = [statement]
@@ -121,6 +130,9 @@ def test_official_feed_keeps_its_copy_and_updates_each_source(
     statement_copy = feed.document(december.statement)
     assert statement_copy is not None
     assert statement_copy.statement_text == "Há inflação persistente."
+    assert statement_copy.url == (
+        "https://www.bcb.gov.br/controleinflacao/comunicadoscopom/21352"
+    )
     document_path = (
         processed / "comunicados" / "2026" / "283-2026-12-09-2026-12-09.json"
     )
@@ -249,7 +261,10 @@ def test_meeting_link_survives_the_publication_of_the_statement(
     language = next(tab for tab in app.tabs if tab.label == "Linguagem")
     current_tone, previous_tone = language.metric
     assert current_tone.value == "+0,333"
-    assert current_tone.delta == "+1,333"
+    assert any(
+        "+1,333** em relação ao comunicado anterior" in item.value
+        for item in language.markdown
+    )
     assert previous_tone.value == "-1,000"
     assert any("Hawkish" in item.value for item in language.markdown)
     assert any("Dovish" in item.value for item in language.markdown)
