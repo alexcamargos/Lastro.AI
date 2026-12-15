@@ -189,6 +189,7 @@ def render_semester_comparison(
         horizontal=True,
         format_func=metrics.__getitem__,
         key="vocabulary_comparison_metric",
+        bind="query-params",
         help=(
             "A proporção conta cada ata com o termo uma vez. "
             "A média divide o total de menções pelo número de atas."

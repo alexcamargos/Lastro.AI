@@ -245,7 +245,7 @@ def _history_chart(
         events.append({"dia": publication, "evento": "Publicação da ata"})
     rules = (
         alt.Chart(pd.DataFrame(events))
-        .mark_rule(strokeWidth=2)
+        .mark_rule(strokeWidth=2, color="currentColor")
         .encode(
             x=x,
             strokeDash=alt.StrokeDash(
@@ -258,11 +258,13 @@ def _history_chart(
         )
     )
     st.altair_chart(
-        (lines + points + rules).properties(
+        (lines + points + rules)
+        .properties(
             height=285,
             description="Medianas do Focus, decisão e divulgação da ata.",
             usermeta={"embedOptions": {"actions": False}},
         )
+        .configure_legend(symbolStrokeColor="currentColor")
     )
 
 
@@ -285,7 +287,9 @@ def _annual_expectations(
         return
     st.subheader("Evolução das projeções anuais")
     years = sorted(annual["target_year"].dropna().astype(int).unique())
-    year = st.selectbox("Ano projetado", years, width=220)
+    year = st.selectbox(
+        "Ano projetado", years, width=220, key="ano_focus", bind="query-params"
+    )
     selected = annual[annual["target_year"] == year]
     indicators = [
         name for name in _SERIES if name in set(selected["indicator"])
@@ -321,6 +325,8 @@ def _annual_expectations(
         "Indicador no gráfico",
         indicators,
         format_func=lambda name: _SERIES[name][0],
+        key="indicador_focus",
+        bind="query-params",
     )
     unit = _SERIES[indicator][1]
     quotes = selected[selected["indicator"] == indicator]
