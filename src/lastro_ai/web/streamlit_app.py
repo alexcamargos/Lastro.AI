@@ -40,10 +40,71 @@ from lastro_ai.web.focus_panel import render_focus
 _SELIC_SOURCE = "https://www.bcb.gov.br/controleinflacao/historicotaxasjuros"
 _CHART_METADATA = {"embedOptions": {"actions": False}}
 _BRASILIA = ZoneInfo("America/Sao_Paulo")
+_SECTIONS = {
+    "leitura": "Leitura da ata",
+    "focus": "Focus",
+    "historico": "Histórico",
+    "linguagem": "Linguagem",
+    "vocabulario": "Vocabulário",
+    "selic": "Conferência Selic",
+}
 
 st.set_page_config(page_title="Política monetária | Lastro.ai", layout="wide")
 st.html(
-    "<script>document.documentElement.lang = 'pt-BR';</script>",
+    """
+    <script>
+    document.documentElement.lang = 'pt-BR';
+    if (!document.documentElement.dataset.lastroWidgets) {
+        document.documentElement.dataset.lastroWidgets = 'localized';
+        const labels = {
+            'Send message': 'Enviar pergunta', 'Close': 'Fechar',
+            'Show data': 'Exibir dados', 'Fullscreen': 'Tela cheia',
+            'Link to heading': 'Link para esta seção',
+        };
+        let queued = false;
+        const update = () => {
+            queued = false;
+            for (const [original, translated] of Object.entries(labels)) {
+                document.querySelectorAll(`[aria-label="${original}"]`)
+                    .forEach(element => {
+                        element.setAttribute('aria-label', translated);
+                    });
+            }
+            const app = document.querySelector('[data-testid="stApp"]');
+            if (app) {
+                const color = getComputedStyle(app).backgroundColor;
+                const red = Number(color.match(/\\d+/)?.[0]);
+                app.dataset.lastroScheme = red < 128 ? 'dark' : 'light';
+            }
+        };
+        const observer = new MutationObserver(() => {
+            if (!queued) {
+                queued = true;
+                requestAnimationFrame(update);
+            }
+        });
+        observer.observe(document.documentElement, {
+            childList: true, subtree: true, attributes: true,
+            attributeFilter: ['aria-label', 'class'],
+        });
+        update();
+    }
+    </script>
+    <style>
+    [data-lastro-scheme="dark"] .st-key-open_document_chat button {
+        color: #211632;
+    }
+    [data-lastro-scheme="dark"] [data-testid="stChatInputSubmitButton"] {
+        color: #211632;
+    }
+    @media (max-width: 640px) {
+        .st-key-painel [role="tablist"] {
+            flex-wrap: wrap;
+            gap: 0 0.75rem;
+        }
+    }
+    </style>
+    """,
     unsafe_allow_javascript=True,
 )
 
@@ -146,12 +207,22 @@ def _meeting_downloads(
         )
 
 
+def _set_focus_cutoff(key: str, value: date) -> None:
+    """Apply the public comparison window to its bound date filter.
+
+    Args:
+        key: Date-input state for the selected meeting.
+        value: Latest publication date included in the comparison.
+    """
+    st.session_state[f"{key}_requested"] = value
+
+
 def _render_focus_tab(
     data: pd.DataFrame,
     row: pd.Series,
     meeting: Meeting,
     meetings: tuple[Meeting, ...],
-) -> None:
+) -> date | None:
     """Apply the publication cutoff before calculating Focus indicators.
 
     Args:
@@ -159,6 +230,9 @@ def _render_focus_tab(
         row: Selected meeting and any available official decision data.
         meeting: Agenda and publication records for the selected meeting.
         meetings: Official catalog used to identify scheduled Focus targets.
+
+    Returns:
+        Selected publication cutoff, when published dates are available.
     """
     st.header("Focus antes e depois da decisão")
     cutoff = pd.Timestamp(row["reference_date"])
@@ -174,18 +248,39 @@ def _render_focus_tab(
         today = datetime.now(_BRASILIA).date()
         default = min(today, cutoff.date() - timedelta(days=1))
         first_day = data["observation"].min().date()
+        focus_key = f"focus_publicacao_{cutoff:%Y-%m-%d}"
+        requested = st.session_state.pop(f"{focus_key}_requested", None)
+        if requested is not None:
+            st.session_state[focus_key] = requested
         as_of = (
             st.date_input(
                 "Publicações do Focus até",
-                value=default,
+                value=default if requested is None else None,
                 min_value=min(default, first_day),
                 max_value=today,
                 format="DD/MM/YYYY",
-                key=f"focus_publicacao_{cutoff:%Y-%m-%d}",
+                key=focus_key,
+                bind="query-params",
                 help="Inclui as divulgações feitas até o fim do dia.",
             )
             or default
         )
+        latest = data["published_on"].max()
+        if as_of < cutoff.date():
+            st.caption(
+                "O corte atual mostra as expectativas anteriores à decisão. "
+                "As janelas posteriores dependem das publicações do Focus."
+            )
+        if pd.notna(latest):
+            through = min(
+                today, latest.date(), cutoff.date() + timedelta(days=14)
+            )
+            if through > max(as_of, cutoff.date()):
+                st.button(
+                    "Incluir publicações após a decisão",
+                    on_click=_set_focus_cutoff,
+                    args=(focus_key, through),
+                )
         selected = pd.Timestamp(as_of)
         data = data.loc[data["published_on"].le(selected)]
         comparison_cutoff = min(cutoff, selected + pd.Timedelta(days=1))
@@ -218,6 +313,7 @@ def _render_focus_tab(
         before,
         as_of,
     )
+    return as_of
 
 
 def _focus_decision(meeting: Meeting) -> pd.Series:
@@ -265,24 +361,23 @@ def _official_meetings() -> tuple[Meeting, ...]:
 def _meeting_overview(
     meetings: tuple[Meeting, ...],
     analyzed: frozenset[int],
-    selected: Meeting | None = None,
 ) -> None:
-    """Refresh the in-view page after the background collector publishes data.
+    """Refresh the calendar after the background collector publishes data.
 
     Args:
         meetings: Catalog that produced the page's meeting options.
         analyzed: Meeting numbers with available language analysis.
-        selected: Official meeting currently selected, if any.
     """
     latest = _official_meetings()
     if latest != meetings:
         st.rerun()
-    render_calendar(latest, analyzed, release_url)
-    if selected:
-        prior = bootstrap.preceding_meeting(selected, latest)
-        render_meeting(
-            selected, prior, bootstrap.dashboard_release, compare_projections
-        )
+    with st.expander(
+        "Calendário do Copom",
+        icon=":material/event:",
+        type="compact",
+        width=380,
+    ):
+        render_calendar(latest, analyzed, release_url)
 
 
 def _remember_meeting() -> None:
@@ -326,6 +421,7 @@ def _select_meeting(options: dict[int | str, Meeting]) -> int | str:
             "Reunião do Copom",
             keys,
             format_func=labels.__getitem__,
+            filter_mode="contains",
             width=380,
             key="reuniao",
             on_change=_remember_meeting,
@@ -416,6 +512,32 @@ def _render_history(meetings: pd.DataFrame, meeting: int | None) -> None:
                 meetings, meeting, "sentiment_score", "Escore de tom"
             )
         )
+    with st.expander("Ver dados do histórico"):
+        history = (
+            meetings[
+                [
+                    "meeting_number",
+                    "reference_date",
+                    "selic",
+                    "sentiment_score",
+                ]
+            ]
+            .iloc[::-1]
+            .copy()
+        )
+        history["reference_date"] = pd.to_datetime(
+            history["reference_date"]
+        ).dt.strftime("%d/%m/%Y")
+        for column, precision in (("selic", 2), ("sentiment_score", 3)):
+            history[column] = history[column].map(
+                lambda value: (
+                    f"{value:.{precision}f}".replace(".", ",")
+                    if pd.notna(value)
+                    else "—"
+                )
+            )
+        history.columns = ["Reunião", "Data", "Meta Selic (%)", "Tom da ata"]
+        st.table(history, hide_index=True, height=360, border="horizontal")
 
 
 @st.fragment(run_every="30s")
@@ -574,6 +696,7 @@ def _vocabulary_period(
             max_value=latest,
             format="DD/MM/YYYY",
             key="vocabulary_dates",
+            bind="query-params",
             width=320,
         )
         return bounds if len(bounds) == 2 else None
@@ -614,6 +737,7 @@ def _render_vocabulary(
             "Personalizado",
         ],
         key="vocabulary_period",
+        bind="query-params",
         width=320,
         help="O recorte recente termina na última reunião com ata analisada.",
     )
@@ -634,6 +758,7 @@ def _render_vocabulary(
         horizontal=True,
         format_func=metrics.__getitem__,
         key="vocabulary_metric",
+        bind="query-params",
         help=(
             "Atas com o termo conta cada ata uma vez. "
             "Ocorrências inclui as repetições na mesma ata."
@@ -687,6 +812,7 @@ def _render_vocabulary(
         "Mostrar vocabulário neutro",
         value=directional.empty,
         key="show_neutral_vocabulary",
+        bind="query-params",
     ):
         st.caption("Escala própria para termos sem peso no escore lexical.")
         neutral_upper = int(neutral[field].max())
@@ -745,7 +871,72 @@ def _render_audit(audit: pd.DataFrame) -> None:
         .dt.strftime("%d/%m/%Y")
         .fillna("—")
     )
-    st.table(display, hide_index=True, height=390, border="horizontal")
+    with st.container(key="selic-audit"):
+        st.table(display, hide_index=True, height=390, border="horizontal")
+        st.html(
+            """
+            <style>
+            @media (max-width: 640px) {
+                .st-key-selic-audit [data-testid="stTable"] > div {
+                    max-height: 32rem;
+                }
+                .st-key-selic-audit table,
+                .st-key-selic-audit tbody { display: block; }
+                .st-key-selic-audit thead {
+                    position: absolute;
+                    inline-size: 1px;
+                    block-size: 1px;
+                    clip-path: inset(50%);
+                    overflow: hidden;
+                }
+                .st-key-selic-audit tr {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 0.35rem 0.75rem;
+                    padding: 0.75rem 0;
+                    border-block-end: 1px solid currentColor;
+                }
+                .st-key-selic-audit td {
+                    display: grid;
+                    padding: 0.15rem 0;
+                    border: 0;
+                    text-align: start;
+                    overflow-wrap: anywhere;
+                }
+                .st-key-selic-audit td::before {
+                    font-size: 0.8rem;
+                    font-weight: 600;
+                }
+                .st-key-selic-audit td:nth-child(1)::before {
+                    content: 'Reunião';
+                }
+                .st-key-selic-audit td:nth-child(2)::before {
+                    content: 'Conferência';
+                }
+                .st-key-selic-audit td:nth-child(3)::before {
+                    content: 'Meta oficial (%)';
+                }
+                .st-key-selic-audit td:nth-child(4)::before {
+                    content: 'Taxa na ata (%)';
+                }
+                .st-key-selic-audit td:nth-child(5)::before {
+                    content: 'Decisão oficial';
+                }
+                .st-key-selic-audit td:nth-child(6)::before {
+                    content: 'Data';
+                }
+            }
+            </style>
+            """
+        )
+
+
+def _remember_section() -> None:
+    """Write the current tab slug into the shareable dashboard URL."""
+    label = st.session_state["painel"]
+    st.query_params["aba"] = next(
+        slug for slug, title in _SECTIONS.items() if title == label
+    )
 
 
 st.caption("Lastro.ai")
@@ -802,15 +993,14 @@ if not options:
     st.info("Aguardando a primeira coleta do calendário e das publicações.")
     st.stop()
 
-selected = _select_meeting(options)
-meeting = options[selected]
 analyzed = (
     frozenset(int(number) for number in df["meeting_number"])
     if not df.empty
     else frozenset()
 )
-_meeting_overview(official, analyzed, meeting if meeting in official else None)
-
+selected = _select_meeting(options)
+_meeting_overview(official, analyzed)
+meeting = options[selected]
 focus_version: str | None = None
 try:
     published_focus = bootstrap.dashboard_focus_version()
@@ -823,21 +1013,39 @@ except (OSError, ValueError, KeyError) as error:
 indexed = df if df.empty else df.loc[df["meeting_number"] == meeting.number]
 row = None if indexed.empty else indexed.iloc[0]
 
+initial_section = st.session_state.setdefault(
+    "initial_section",
+    _SECTIONS.get(
+        st.query_params.get("aba", ""),
+        "Focus" if row is None else "Leitura da ata",
+    ),
+)
+
 tab_reading, tab_focus, tab_history, tab_language, tab_vocab, tab_audit = (
     st.tabs(
-        [
-            "Leitura da ata",
-            "Focus",
-            "Histórico",
-            "Linguagem",
-            "Vocabulário",
-            "Conferência Selic",
-        ],
-        default="Focus" if row is None else "Leitura da ata",
+        list(_SECTIONS.values()),
+        default=initial_section,
+        key="painel",
+        on_change=_remember_section,
     )
 )
 
+with tab_focus:
+    if focus_version is None:
+        st.error(
+            "O histórico Focus está indisponível. Tente recarregar a página."
+        )
+    focus_row = _focus_decision(meeting) if row is None else row
+    focus_as_of = _render_focus_tab(focus_data, focus_row, meeting, official)
+
 with tab_reading:
+    if meeting in official:
+        render_meeting(
+            meeting,
+            bootstrap.preceding_meeting(meeting, official),
+            bootstrap.dashboard_release,
+            compare_projections,
+        )
     if row is None:
         st.info("A ata desta reunião ainda não está no acervo analisado.")
     else:
@@ -849,18 +1057,15 @@ with tab_reading:
             prior,
             versions[0],
             bootstrap.dashboard_summary,
-            focus_version,
-            partial(bootstrap.dashboard_macro_analysis, focus=focus_data),
+            (focus_version, focus_as_of.isoformat() if focus_as_of else None),
+            partial(
+                bootstrap.dashboard_macro_analysis,
+                focus=focus_data,
+                minutes_ref=meeting.minutes,
+                as_of=focus_as_of,
+            ),
             partial(open_chat, number, versions[0]),
         )
-
-with tab_focus:
-    if focus_version is None:
-        st.error(
-            "O histórico Focus está indisponível. Tente recarregar a página."
-        )
-    focus_row = _focus_decision(meeting) if row is None else row
-    _render_focus_tab(focus_data, focus_row, meeting, official)
 
 with tab_history:
     _render_history(df, meeting.number if row is not None else None)

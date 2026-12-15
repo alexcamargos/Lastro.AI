@@ -116,13 +116,9 @@ def _statement_score(
     if tone is None:
         st.caption("Texto oficial indisponível para calcular o escore.")
     else:
-        st.metric(
-            "Escore lexical",
-            f"{tone.score:+.3f}".replace(".", ","),
-            delta=delta,
-            delta_color="off",
-            delta_description="vs. comunicado anterior" if delta else None,
-        )
+        st.metric("Escore lexical", f"{tone.score:+.3f}".replace(".", ","))
+        if delta:
+            st.markdown(f"**{delta}** em relação ao comunicado anterior")
         st.markdown(f"**{tone.label.capitalize()}**")
         st.caption(f"Peso hawkish {tone.hawkish} · Peso dovish {tone.dovish}")
     st.markdown(f"[Comunicado oficial da {ref.number}ª reunião]({url})")
@@ -263,7 +259,7 @@ def render_reading(
     prior: pd.Series | None,
     corpus_version: str,
     summarize: Callable[[str, int], str],
-    focus_version: str | None,
+    focus_snapshot: tuple[str | None, str | None],
     analyze: Callable[[str, int], str],
     ask_about: Callable[[str], None],
 ) -> None:
@@ -274,7 +270,7 @@ def render_reading(
         prior: Immediately preceding meeting, if present in the corpus.
         corpus_version: Published corpus generation shown by the dashboard.
         summarize: On-demand summary of a meeting in that generation.
-        focus_version: Published Focus version, if readable.
+        focus_snapshot: Published Focus version and selected cutoff date.
         analyze: On-demand analysis with the selected Focus data.
         ask_about: Open a conversation with an editable suggested question.
     """
@@ -304,7 +300,7 @@ def render_reading(
         )
         _generated_report(
             "copom_macro",
-            (corpus_version, meeting, focus_version),
+            (corpus_version, meeting, *focus_snapshot),
             "Gerar análise integrada",
             "Relacionando a ata e as expectativas disponíveis…",
             row["reading_ready"],
