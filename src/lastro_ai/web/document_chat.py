@@ -13,6 +13,7 @@ from lastro_ai.api.qa import Scope
 
 _CONTEXT = "document_chat_context"
 _CONVERSATIONS = "document_chat_conversations"
+_CLEARED = "document_chat_cleared"
 _INPUT = "document_chat_question"
 _PROVIDER = "document_chat_provider"
 
@@ -60,8 +61,71 @@ def _clear_conversation(meeting: int | None) -> None:
     Args:
         meeting: Conversation key, with None for the full corpus.
     """
-    st.session_state[_CONVERSATIONS].pop(meeting, None)
+    conversations = st.session_state[_CONVERSATIONS]
+    if meeting in conversations:
+        st.session_state.setdefault(_CLEARED, {})[meeting] = conversations.pop(
+            meeting
+        )
     st.session_state[_INPUT] = ""
+
+
+def _restore_conversation(meeting: int | None) -> None:
+    """Restore the transcript and resolved scope saved by the last reset.
+
+    Args:
+        meeting: Conversation key, with None for the full corpus.
+    """
+    saved = st.session_state[_CLEARED].pop(meeting, None)
+    if saved is not None:
+        st.session_state[_CONVERSATIONS][meeting] = saved
+
+
+def _reply(
+    ask: Callable[
+        [str, str, Scope, int | None, str | None], tuple[str, Scope]
+    ],
+    context: ChatContext,
+    conversation: Conversation,
+    provider: str,
+    question: str,
+) -> None:
+    """Show the submitted turn and retain it when the consultation succeeds.
+
+    Args:
+        ask: Answer a question and return its resolved document scope.
+        context: Meeting and corpus version associated with the dialog.
+        conversation: Active transcript and last resolved scope.
+        provider: Language provider selected in the dialog.
+        question: Submitted and trimmed question.
+    """
+    with st.chat_message("user"):
+        st.text(question)
+    with st.chat_message("assistant"):
+        try:
+            with st.spinner("Consultando as fontes…"):
+                answer, scope = ask(
+                    question,
+                    provider,
+                    conversation.scope,
+                    context.meeting,
+                    context.corpus_version,
+                )
+        except (
+            APIError,
+            HTTPError,
+            ResponseError,
+            ConnectionError,
+        ) as error:
+            logger.warning("Falha do provedor: {}", type(error).__name__)
+            st.warning("O provedor está indisponível. Tente novamente.")
+        except (OSError, KeyError, ValueError, RuntimeError) as error:
+            logger.warning("Falha na consulta: {}", type(error).__name__)
+            st.warning("Verifique o acervo local e a configuração da IA.")
+        else:
+            st.session_state[_CLEARED].pop(context.meeting, None)
+            conversation.scope = scope
+            conversation.turns.append((question, answer))
+            st.markdown(answer)
 
 
 @st.dialog("Consultar documentos", width="large", on_dismiss=_close_chat)
@@ -82,6 +146,7 @@ def _chat_dialog(
         default_provider: Provider preferred by the server configuration.
     """
     conversations = st.session_state.setdefault(_CONVERSATIONS, {})
+    cleared = st.session_state.setdefault(_CLEARED, {})
     conversation = conversations.setdefault(context.meeting, Conversation())
     if context.meeting is None:
         st.caption("Consulte atas do Copom, RPM e RI publicados no acervo.")
@@ -102,13 +167,6 @@ def _chat_dialog(
         key="document_chat_provider_select",
     )
     st.session_state[_PROVIDER] = provider
-    actions.button(
-        "Nova conversa",
-        on_click=_clear_conversation,
-        args=(context.meeting,),
-        disabled=not conversation.turns,
-    )
-
     transcript = st.container(
         height=340 if conversation.turns else "content",
         key="document_chat_transcript",
@@ -120,35 +178,22 @@ def _chat_dialog(
                 st.text(prompt)
             with st.chat_message("assistant"):
                 st.markdown(answer)
-        if not submitted or not (question := submitted.strip()):
-            return
-        with st.chat_message("user"):
-            st.text(question)
-        with st.chat_message("assistant"):
-            try:
-                with st.spinner("Consultando as fontes…"):
-                    answer, scope = ask(
-                        question,
-                        provider,
-                        conversation.scope,
-                        context.meeting,
-                        context.corpus_version,
-                    )
-            except (
-                APIError,
-                HTTPError,
-                ResponseError,
-                ConnectionError,
-            ) as error:
-                logger.warning("Falha do provedor: {}", type(error).__name__)
-                st.warning("O provedor está indisponível. Tente novamente.")
-            except (OSError, KeyError, ValueError, RuntimeError) as error:
-                logger.warning("Falha na consulta: {}", type(error).__name__)
-                st.warning("Verifique o acervo local e a configuração da IA.")
-            else:
-                conversation.scope = scope
-                conversation.turns.append((question, answer))
-                st.markdown(answer)
+        if submitted and (question := submitted.strip()):
+            _reply(ask, context, conversation, provider, question)
+
+    if context.meeting in cleared:
+        actions.button(
+            "Desfazer nova conversa",
+            on_click=_restore_conversation,
+            args=(context.meeting,),
+        )
+    else:
+        actions.button(
+            "Nova conversa",
+            on_click=_clear_conversation,
+            args=(context.meeting,),
+            disabled=not conversation.turns,
+        )
 
 
 def render_chat(
