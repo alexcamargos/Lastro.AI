@@ -65,6 +65,7 @@ def _render_minutes_status(
     period = f"Reunião de **{_meeting_days(meeting)}**."
     key = meeting.number or meeting.decision_date
     link = f"[Ver reunião](?reuniao={key})"
+    heading = "**Última reunião do Copom**\n\n"
     if meeting.minutes:
         date_label = _date_label(meeting.minutes.published_on)
         analysis = (
@@ -74,7 +75,7 @@ def _render_minutes_status(
         )
         url = official_url(meeting.minutes)
         st.success(
-            f"**{title} publicada**\n\n{period} "
+            heading + f"**{title} publicada**\n\n{period} "
             f"Publicação em **{date_label}**. {analysis}\n\n"
             f"[Ver ata no Banco Central]({url}) · {link}",
             icon=":material/check_circle:",
@@ -97,7 +98,7 @@ def _render_minutes_status(
                 "O documento ainda não consta no catálogo carregado."
             )
     st.warning(
-        f"**{title} {status}**\n\n{period} {detail} "
+        heading + f"**{title} {status}**\n\n{period} {detail} "
         f"O escore da ata fica disponível após a indexação."
         f"\n\n{link}",
         icon=":material/schedule:",
@@ -136,28 +137,24 @@ def render_calendar(
         for item in meetings
         if item.first_day and item.decision_date >= today and item != completed
     ]
-    with st.container(border=True):
-        st.subheader(":material/event: Calendário do Copom")
-        if completed:
-            _render_minutes_status(
-                completed, now, completed.number in analyzed, official_url
-            )
-        if scheduled:
-            with st.expander("Próximas reuniões"):
-                for item in scheduled:
-                    days = _meeting_days(item)
-                    description = f"[{days}](?reuniao={item.decision_date})"
-                    if item.minutes_expected_at:
-                        minute = datetime.fromisoformat(
-                            item.minutes_expected_at
-                        )
-                        description += (
-                            f" · Ata prevista para {minute:%d/%m/%Y às %H:%M}"
-                        )
-                    st.markdown(description)
-        else:
-            st.caption("Sem próximas reuniões na agenda carregada.")
-        st.markdown(f"[Consultar o calendário no Banco Central]({_AGENDA})")
+    if completed:
+        _render_minutes_status(
+            completed, now, completed.number in analyzed, official_url
+        )
+    if scheduled:
+        with st.expander("Próximas reuniões"):
+            for item in scheduled:
+                days = _meeting_days(item)
+                description = f"[{days}](?reuniao={item.decision_date})"
+                if item.minutes_expected_at:
+                    minute = datetime.fromisoformat(item.minutes_expected_at)
+                    description += (
+                        f" · Ata prevista para {minute:%d/%m/%Y às %H:%M}"
+                    )
+                st.markdown(description)
+    else:
+        st.caption("Sem próximas reuniões na agenda carregada.")
+    st.markdown(f"[Consultar o calendário no Banco Central]({_AGENDA})")
 
 
 def _value(value: Decimal, *, delta: bool = False) -> str:
@@ -329,23 +326,44 @@ def render_meeting(
         )
     if meeting.minutes:
         options["Ata"] = (meeting.minutes, prior.minutes if prior else None)
-    if not options:
-        return
+    if options:
+        with st.expander("Comparação com a reunião anterior"):
+            _render_comparison(meeting, options, load, compare)
 
+
+def _render_comparison(
+    meeting: Meeting,
+    options: dict[str, tuple[ReleaseRef, ReleaseRef | None]],
+    load: Callable[[ReleaseRef], Release | None],
+    compare: Callable[
+        [Release | None, Release | None], tuple[ProjectionChange, ...]
+    ],
+) -> None:
+    """Show the previous and current publications of the selected type.
+
+    Args:
+        meeting: Meeting selected in the dashboard.
+        options: Document pairs by publication type.
+        load: Accessor for official publication evidence.
+        compare: Function that matches projections by horizon.
+    """
     default = next(reversed(options))
-    if len(options) == 1:
-        st.subheader(f"{default} · comparação com a reunião anterior")
-        choice = default
-    else:
-        st.subheader("Comparação com a reunião anterior")
-        choice = st.segmented_control(
-            "Documento da comparação",
-            list(options),
-            default=default,
-            required=True,
-            key=f"copom_comparison_{meeting.number or meeting.decision_date}",
+    choice = default
+    if len(options) > 1:
+        tag = meeting.number or meeting.decision_date
+        choice = (
+            st.segmented_control(
+                "Documento da comparação",
+                list(options),
+                default=default,
+                required=True,
+                key=f"copom_comparison_{tag}",
+            )
+            or default
         )
-    current_ref, older_ref = options[choice or default]
+    else:
+        st.caption(f"Documento da comparação · {choice}")
+    current_ref, older_ref = options[choice]
     current = load(current_ref)
     older = load(older_ref) if older_ref else None
     for label, ref, text, column in zip(
