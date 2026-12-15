@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 from lastro_ai import bootstrap
 from lastro_ai import config as Cfg
 from lastro_ai.agent.tools.retrieval import resolve_scope
-from lastro_ai.api.copom import Meeting
+from lastro_ai.api.copom import Meeting, Projection, Release, ReleaseRef
 from lastro_ai.api.qa import Scope
 from lastro_ai.core.copom_analytics import (
     build_copom_analyses,
@@ -439,6 +439,9 @@ def test_document_chat_is_lazy_and_keeps_state_in_its_browser_session(mocker):
     app.chat_input[0].set_value("O que diz o RPM de junho de 2025?").run()
     assert ask.call_args.args[1:] == ("groq", Scope(), None, None)
     assert len(app.chat_message) == 2
+    assert not next(
+        button for button in app.button if button.label == "Nova conversa"
+    ).proto.disabled
 
     app.selectbox(key="document_chat_provider_select").select("ollama").run()
     app.chat_input[0].set_value("E quais riscos foram apresentados?").run()
@@ -457,6 +460,16 @@ def test_document_chat_is_lazy_and_keeps_state_in_its_browser_session(mocker):
         another.selectbox(key="document_chat_provider_select").value == "groq"
     )
 
+    next(
+        button for button in app.button if button.label == "Nova conversa"
+    ).click().run()
+    assert not app.chat_message
+    next(
+        button
+        for button in app.button
+        if button.label == "Desfazer nova conversa"
+    ).click().run()
+    assert len(app.chat_message) == 2
     next(
         button for button in app.button if button.label == "Nova conversa"
     ).click().run()
@@ -508,7 +521,9 @@ def test_dashboard_summary_cites_only_selected_minutes(mocker):
     assert "281.pdf" not in result
 
 
-@pytest.mark.parametrize("coverage", ["joint", "separate", "no_focus"])
+@pytest.mark.parametrize(
+    "coverage", ["joint", "separate", "no_focus", "different_horizons"]
+)
 def test_macro_analysis_pins_coverage_and_links(coverage, mocker):
     """Check that integrated claims cite both evidence sources when available.
 
@@ -541,7 +556,22 @@ def test_macro_analysis_pins_coverage_and_links(coverage, mocker):
     claims: list[dict] = [
         {"text": "O Copom manteve a Selic.", "evidence": ["E1"]}
     ]
-    if coverage == "joint":
+    minutes_ref = None
+    if coverage == "different_horizons":
+        minutes_ref = ReleaseRef("ata", 282, "2026-11-04", "2026-11-10", "Ata")
+        mocker.patch.object(
+            bootstrap,
+            "dashboard_release",
+            return_value=Release(
+                "https://www.bcb.gov.br/282.pdf",
+                (
+                    Projection("IPCA", 2026, None, "5.6"),
+                    Projection("IPCA", 2028, 2, "3.5"),
+                ),
+            ),
+        )
+        focus.loc[4] = ("IPCA", pd.Timestamp("2026-11-03"), 2028, 4.0)
+    if coverage in {"joint", "different_horizons"}:
         claims[0]["evidence"].append("E2")
     elif coverage == "separate":
         claims.append({"text": "A mediana subiu.", "evidence": ["E2"]})
@@ -550,7 +580,9 @@ def test_macro_analysis_pins_coverage_and_links(coverage, mocker):
     generate = mocker.Mock(return_value=json.dumps({"claims": claims}))
     mocker.patch.object(bootstrap, "_create_generator", return_value=generate)
 
-    result = bootstrap.dashboard_macro_analysis("generation", 282, focus)
+    result = bootstrap.dashboard_macro_analysis(
+        "generation", 282, focus, minutes_ref=minutes_ref
+    )
 
     payload = json.loads(generate.call_args.args[0][1][1])
     assert payload["scope"]["meetings"] == [282]
@@ -566,11 +598,16 @@ def test_macro_analysis_pins_coverage_and_links(coverage, mocker):
     assert "+0,30 p.p." in focus_evidence["text"]
     assert "5,90" not in focus_evidence["text"]
     assert "6,00" not in focus_evidence["text"]
-    if coverage == "joint":
+    if coverage in {"joint", "different_horizons"}:
         assert "282.pdf#page=5" in result
         assert f"]({Cfg.FOCUS_CATALOG_URL})" in result
     else:
         assert "não conseguiu relacionar a ata e o Focus" in result
+    if coverage == "different_horizons":
+        assert len(payload["evidence"]) == 2
+        assert "| Ano de 2026 | 5,60% | 4,50% | +1,10 p.p. |" in result
+        assert "| Ano de 2028 | — | 4,00% | — |" in result
+        assert "| 4 trimestres até o 2º tri 2028 | 3,50% | — | — |" in result
 
 
 def test_system_prompt_places_contract_before_profile():
