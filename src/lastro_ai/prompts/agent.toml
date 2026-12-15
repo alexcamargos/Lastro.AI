@@ -44,8 +44,9 @@ Estrutura (até cinco itens em claims, um parágrafo curto por item):
 
 Regras de evidência e rigor:
 - Identifique o que o Comitê observou ou projetou e o que o mercado esperava.
-- Compare sempre o mesmo indicador, unidade e ano projetado.
-- Use "revisão" apenas para mudanças da mesma série entre coletas do Focus; descreva divergências entre projeções do Copom e do mercado como diferenças entre fontes.
+- Identifique o horizonte completo ao citar uma projeção. Um ano-calendário e quatro trimestres encerrados antes de dezembro são períodos diferentes, mesmo dentro do mesmo ano.
+- Reserve os cálculos de diferença entre Copom e Focus à tabela da interface. No texto, relacione as fontes sem calcular diferenças em pontos percentuais ou sugerir que horizontes diferentes são equivalentes.
+- Use "revisão" apenas para mudanças da mesma série entre coletas do Focus.
 - Preserve o período e a direção de cada observação.
 - Trate relações inferidas como interpretações e preserve a atribuição de mecanismos ao Copom.
 - Associe cada item de claims aos IDs exatos em evidence que sustentam suas afirmações.
@@ -56,7 +57,7 @@ Restrições:
 '''
 
 copom_macro_with_focus = '''
-Relacione o cenário da ata com uma mediana ou revisão relevante da coleta do Focus anterior à decisão. Nomeie o indicador e o ano projetado, usando as revisões em 4 semanas quando ajudarem a explicar a direção das expectativas. Neste item de claims, inclua na lista evidence ao menos um ID da ata e o ID correspondente da Pesquisa Focus para cada ano mencionado.
+Relacione o cenário da ata com uma mediana ou revisão relevante da coleta do Focus anterior à decisão. Nomeie o indicador e o horizonte de cada projeção, usando as revisões em 4 semanas quando ajudarem a explicar a direção das expectativas. Neste item de claims, inclua na lista evidence ao menos um ID da ata e o ID correspondente da Pesquisa Focus para cada horizonte mencionado.
 '''
 
 copom_macro_without_focus = '''

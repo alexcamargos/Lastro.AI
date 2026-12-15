@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import date
+from decimal import Decimal
 from functools import lru_cache, partial
 from pathlib import Path
 from threading import Event
@@ -22,6 +23,7 @@ from lastro_ai.api.copom import (
     LexicalTone,
     Meeting,
     NoteSource,
+    Projection,
     Release,
     ReleaseRef,
 )
@@ -549,31 +551,25 @@ def dashboard_summary(corpus_path: str, meeting: int) -> str:
 
 
 def _focus_evidence(
-    focus: pd.DataFrame, reference_date: str, first_id: int
+    horizons: pd.DataFrame, first_id: int
 ) -> tuple[Evidence, ...]:
     """Format comparable pre-decision Focus data for the language model.
 
     Args:
-        focus: Published medians with typed collection dates.
-        reference_date: ISO date of the selected Copom decision.
+        horizons: Pre-decision readings eligible for the narrative.
         first_id: First available sequential evidence number.
 
     Returns:
         One citation per available annual horizon, up to four horizons.
     """
-    cutoff = pd.Timestamp(reference_date)
-    comparison = compare_focus(focus, cutoff)
-    if comparison.empty:
-        return ()
-    horizons = comparison.loc[
-        comparison["target_year"].between(cutoff.year, cutoff.year + 3)
-    ].sort_values(["target_year", "indicator"])
-
     evidence = []
     for index, (year, rows) in enumerate(
-        horizons.groupby("target_year"), start=first_id
+        horizons.sort_values(["target_year", "indicator"]).groupby(
+            "target_year"
+        ),
+        start=first_id,
     ):
-        lines = [f"Medianas da Pesquisa Focus (BCB) para {year}."]
+        lines = [f"Medianas anuais da Pesquisa Focus (BCB) para {year}."]
         for row in rows.itertuples(index=False):
             exchange = row.indicator == "Câmbio"
             fiscal = str(row.indicator).startswith(("Resultado ", "Dívida "))
@@ -607,8 +603,92 @@ def _focus_evidence(
     return tuple(evidence)
 
 
+def _ipca_comparison(
+    annual: pd.DataFrame, official: Release, pdf_url: str
+) -> str:
+    """Present IPCA from both sources and subtract only matching horizons.
+
+    Args:
+        annual: Annual Focus readings available before the decision.
+        official: Projections extracted from the official minutes table.
+        pdf_url: Official minutes PDF used by the analysis.
+
+    Returns:
+        Markdown comparison with explicit calendar periods and sources.
+    """
+    copom = Release(
+        official.url,
+        tuple(p for p in official.projections if p.index == "IPCA"),
+    )
+    focus = Release(
+        Cfg.FOCUS_CATALOG_URL,
+        tuple(
+            Projection(
+                "IPCA",
+                int(cast(float, row.target_year)),
+                None,
+                str(row.median),
+            )
+            for row in annual.loc[annual["indicator"].eq("IPCA")].itertuples()
+        ),
+    )
+    if not copom.projections or not focus.projections:
+        return ""
+
+    def label(value: Decimal | None, *, difference: bool = False) -> str:
+        """Format a projection or a difference for the comparison table.
+
+        Args:
+            value: Projection or calculated difference, if available.
+            difference: Display the sign and percentage-point unit.
+
+        Returns:
+            Localized value or a dash for unavailable data.
+        """
+        if value is None:
+            return "—"
+        number = f"{value:+.2f}" if difference else f"{value:.2f}"
+        return number.replace(".", ",") + (" p.p." if difference else "%")
+
+    rows = []
+    comparisons = sorted(
+        compare_projections(focus, copom),
+        key=lambda item: int(item.horizon.split()[-1]),
+    )
+    for match in comparisons:
+        period = (
+            f"Ano de {match.horizon}"
+            if match.horizon.isdecimal()
+            else f"4 trimestres até o {match.horizon}"
+        )
+        rows.append(
+            f"| {period} | {label(match.after)} | {label(match.before)} | "
+            f"{label(match.change, difference=True)} |"
+        )
+    return "\n".join(
+        [
+            "### Projeções de IPCA por horizonte",
+            "",
+            "A diferença usa projeções do mesmo período. "
+            "O Focus considera as publicações anteriores à decisão.",
+            "",
+            "| Horizonte | Copom | Focus | Copom − Focus |",
+            "| --- | ---: | ---: | ---: |",
+            *rows,
+            "",
+            f"[Ata oficial]({pdf_url}) · "
+            f"[Séries anuais do Focus]({focus.url})",
+        ]
+    )
+
+
 def dashboard_macro_analysis(
-    corpus_path: str, meeting: int, focus: pd.DataFrame
+    corpus_path: str,
+    meeting: int,
+    focus: pd.DataFrame,
+    *,
+    minutes_ref: ReleaseRef | None = None,
+    as_of: date | None = None,
 ) -> str:
     """Relate the economic assessment in the minutes to prior expectations.
 
@@ -616,6 +696,8 @@ def dashboard_macro_analysis(
         corpus_path: Published generation selected in the panel.
         meeting: Selected Copom meeting number.
         focus: Published Focus collection used by the panel.
+        minutes_ref: Catalog reference for the official projections table.
+        as_of: Latest Focus publication included by the dashboard filter.
 
     Returns:
         Macro analysis with official citations and any coverage gap.
@@ -624,9 +706,32 @@ def dashboard_macro_analysis(
     if isinstance(minutes, str):
         return minutes
 
-    expectations = _focus_evidence(
-        focus, minutes[0].reference_date, first_id=len(minutes) + 1
+    decision = pd.Timestamp(minutes[0].reference_date)
+    cutoff = (
+        min(decision, pd.Timestamp(as_of) + pd.Timedelta(days=1))
+        if as_of is not None
+        else decision
     )
+    annual = compare_focus(focus, cutoff)
+    table = ""
+    expectations: tuple[Evidence, ...] = ()
+    if not annual.empty:
+        annual = annual.loc[
+            annual["target_year"].between(decision.year, decision.year + 3)
+        ]
+        official = dashboard_release(minutes_ref) if minutes_ref else None
+        if official and official.projections:
+            table = _ipca_comparison(annual, official, minutes[0].url)
+            annual_years = {
+                item.year
+                for item in official.projections
+                if item.index == "IPCA" and item.quarter is None
+            }
+            annual = annual.loc[
+                annual["indicator"].ne("IPCA")
+                | annual["target_year"].isin(annual_years)
+            ]
+        expectations = _focus_evidence(annual, first_id=len(minutes) + 1)
     evidence = minutes + expectations
     coverage = load_task_prompt(
         "copom_macro_with_focus"
@@ -655,16 +760,18 @@ def dashboard_macro_analysis(
             for group in answer.citation_groups
         )
     ):
-        return (
+        message = (
             "A análise não conseguiu relacionar a ata e o Focus. "
             "Tente novamente."
         )
-    if not expectations:
-        return (
+    elif not expectations and not table:
+        message = (
             "O acervo do Focus está sem dados para este recorte. "
             "A análise usa as evidências da ata.\n\n" + answer.markdown()
         )
-    return answer.markdown()
+    else:
+        message = answer.markdown()
+    return f"{table}\n\n{message}" if table else message
 
 
 def update_selic() -> int:
