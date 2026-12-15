@@ -17,6 +17,7 @@ class ReleaseRef:
     decision_date: str
     published_on: str
     title: str
+    publication_path: str | None = None
 
 
 @dataclass(frozen=True)

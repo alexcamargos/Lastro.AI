@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
@@ -196,12 +197,19 @@ def release_url(ref: ReleaseRef) -> str:
         ref: Identity of a release listed by the BCB.
 
     Returns:
-        Direct link to the decision notice or the minutes.
+        Public reading page for the publication, or the statement archive.
     """
     if ref.kind == "ata":
         day = date.fromisoformat(ref.decision_date)
         return f"{Cfg.BCB_BASE_URL}/publicacoes/atascopom/{day:%d%m%Y}"
-    return f"{_API}/copom/comunicados_detalhes?nro_reuniao={ref.number}"
+    if ref.publication_path and re.fullmatch(
+        r"/controleinflacao/comunicadoscopom/\d+", ref.publication_path
+    ):
+        return f"{Cfg.BCB_BASE_URL}{ref.publication_path}"
+    return (
+        f"{Cfg.BCB_BASE_URL}/controleinflacao/comunicadoscopom/cronologicos"
+        f"#:~:text={ref.number}%C2%AA%20reuni%C3%A3o"
+    )
 
 
 class CopomFeed:
@@ -314,6 +322,50 @@ class CopomFeed:
         agenda = _schedule(sessions, releases)
         self._publish(Path("agenda.json"), [asdict(item) for item in agenda])
 
+    def _statement_pages(self, year: int) -> dict[tuple[int, str], str]:
+        """Index the BCB's human-readable statement pages by meeting.
+
+        Args:
+            year: Year of the catalog collection.
+
+        Returns:
+            Validated local portal paths by meeting number and date.
+        """
+        records = self._fetch(
+            f"{_API}/comunicadoscopompublicacao/ultimas",
+            {"quantidade": 1000, "filtro": ""},
+            Path("comunicados/paginas") / str(year),
+        )
+        pages = {}
+        for row in records:
+            meeting = re.fullmatch(
+                r"(\d+)ª reunião", row.get("Subtitulo") or ""
+            )
+            path = row.get("LinkPagina") or ""
+            day = (row.get("DataReferencia") or "")[:10]
+            if (
+                meeting
+                and day
+                and re.fullmatch(
+                    r"/controleinflacao/comunicadoscopom/\d+", path
+                )
+            ):
+                try:
+                    decision = (
+                        date.fromisoformat(day)
+                        if "-" in day
+                        else datetime.strptime(day, "%d/%m/%Y").date()
+                    )
+                except ValueError as error:
+                    logger.warning(
+                        "Data inválida na página do comunicado {}: {}",
+                        meeting[1],
+                        error,
+                    )
+                    continue
+                pages[int(meeting[1]), decision.isoformat()] = path
+        return pages
+
     def _refresh_catalog(self, kind: ReleaseKind, year: int) -> None:
         """Update one publication type and check its latest two documents.
 
@@ -344,6 +396,29 @@ class CopomFeed:
         previous = self._read(path) or []
         if previous and catalog[-1].number < previous[-1]["number"]:
             raise ValueError(f"Catálogo oficial de {plural} regrediu.")
+        if kind == "comunicado":
+            pages = {
+                (item["number"], item["decision_date"]): item[
+                    "publication_path"
+                ]
+                for item in previous
+                if item.get("publication_path")
+            }
+            try:
+                pages.update(self._statement_pages(year))
+            except _SOURCE_ERRORS as error:
+                logger.warning(
+                    "Falha ao atualizar páginas dos comunicados: {}", error
+                )
+            catalog = [
+                replace(
+                    item,
+                    publication_path=pages.get(
+                        (item.number, item.decision_date)
+                    ),
+                )
+                for item in catalog
+            ]
         self._publish(path, [asdict(item) for item in catalog])
         for item in reversed(catalog[-2:]):
             self.document(item, refresh=True)
@@ -481,7 +556,9 @@ class CopomFeed:
             saved = self._read(relative)
             if saved:
                 cached = Release(
-                    saved["url"],
+                    release_url(ref)
+                    if ref.kind == "comunicado"
+                    else saved["url"],
                     tuple(Projection(**item) for item in saved["projections"]),
                     tuple(saved["risks"]),
                     tuple(saved["guidance"]),
